@@ -252,6 +252,42 @@ static void flush_task(void *arg)
 }
 #endif
 
+// ---- 锁帧（frame lock）----------------------------------------------------
+// 目标帧率运行期可调。按“绝对截止时间”节流：每帧开头等到下一截止时刻再渲染。
+// dt 仍取 millis() 的真实差值，所以锁帧不改变动画速度与轨迹，只是采样变稀、
+// 入队压力变小、按键延迟更稳。关闭时是空操作，完全保留原来的全速行为。
+static uint32_t s_lock_period_us = 0;
+static uint32_t s_lock_next_us = 0;
+
+static void applyFrameLock(bool on, uint16_t fps)
+{
+  if (!on || fps == 0)
+  {
+    s_lock_period_us = 0;
+    return;
+  }
+  if (fps > 1000)
+    fps = 1000; // 周期下限 1ms，与 FreeRTOS tick 同量级
+  s_lock_period_us = 1000000UL / (uint32_t)fps;
+  s_lock_next_us = micros(); // 第一帧立即开始，不白等一个周期
+}
+
+// 睡到“截止时间对应的系统 tick”：vTaskDelay 只有 1ms 粒度，但截止 tick 会随
+// 周期在 13/14 tick 间交替（75fps），跨帧平均仍是精确的 1/fps，不会系统性偏慢。
+// 落后超过一个周期（I2C 恢复、首帧长绘制）就重新对齐，避免连续补帧“爆发”。
+static void frameLockWait()
+{
+  if (!s_lock_period_us)
+    return;
+  const TickType_t now_tick = xTaskGetTickCount();
+  const TickType_t target_tick = (TickType_t)(s_lock_next_us / 1000UL);
+  if ((int32_t)(target_tick - now_tick) > 0)
+    vTaskDelay(target_tick - now_tick);
+  s_lock_next_us += s_lock_period_us;
+  if ((int32_t)(micros() - s_lock_next_us) > (int32_t)s_lock_period_us)
+    s_lock_next_us = micros() + s_lock_period_us;
+}
+
 // ---- 按键：30ms 消抖，连发由 tact_ui 按真实 dt 处理 -----------------------
 class TactButton
 {
@@ -381,6 +417,7 @@ static void port_begin(const tact::Config &cfg)
   s_first_frame = true;
   s_last_contrast = -1;
   s_last = 0;
+  applyFrameLock(cfg.frameLockEnabled, cfg.frameLockFps);
 }
 
 void tact_port_begin() { port_begin(tact::Config()); }
@@ -389,6 +426,7 @@ namespace tact {
 void begin(const Config &cfg) { port_begin(cfg); }
 void tick() { tact_port_tick(); }
 void setInput(void (*poll)()) { s_input_poll = poll; }
+void setFrameLock(bool on, uint16_t fps) { applyFrameLock(on, fps); }
 } // namespace tact
 
 // 只复制本帧脏页：入队快照与 prev 快照两处完全相同的循环。
@@ -401,6 +439,7 @@ static void copyDirty(uint8_t *dst, const uint8_t *src, uint8_t pages)
 
 void tact_port_tick()
 {
+  frameLockWait(); // 可选锁帧：对齐到目标帧率；关闭时立即返回
   const uint32_t now = millis();
   float dt = s_last == 0 ? 0.016f : (float)(now - s_last) / 1000.0f;
   if (dt > 0.033f)
@@ -547,7 +586,8 @@ void tact_port_tick()
     s_drop = 0;
     s_heartbeat = now;
   }
-  // 和 LUMEN 一样不人为节流：渲染跑满，背压由刷屏队列负责。
+  // 默认和 LUMEN 一样不人为节流：渲染跑满，背压由刷屏队列负责。
   // 动画按真实 dt 积分，采样越密越平滑，不会因为固定节拍和刷新错拍而顿。
+  // 需要省 CPU / 稳定节奏时可在帧首用锁帧节流（见 frameLockWait）。
   vTaskDelay(1);
 }

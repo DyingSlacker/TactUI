@@ -64,7 +64,7 @@
 
 ### 7. 渲染与 I/O 解耦
 
-主循环只负责 update/draw/present，刷屏交给独立 worker：3 缓冲异步流水线 + 背压（宁可本帧慢一点也不丢帧）+ 脏页 `memcmp` + 失败快照重发。主循环不被 I2C 阻塞，`vTaskDelay(1)` 不节流；显示链路失败时运行时降级为同步刷屏，而不是崩溃。
+主循环只负责 update/draw/present，刷屏交给独立 worker：3 缓冲异步流水线 + 背压（宁可本帧慢一点也不丢帧）+ 脏页 `memcmp` + 失败快照重发。主循环不被 I2C 阻塞，默认全速（仅 `vTaskDelay(1)` 让出 CPU）；可选锁帧（`Config::frameLockEnabled/frameLockFps` 或 `tact::setFrameLock()`）把 update/draw/present 节流到目标帧率，`dt` 仍取真实时间，动画轨迹不变；显示链路失败时运行时降级为同步刷屏，而不是崩溃。
 
 ### 8. 有意的像素改动必须留痕
 

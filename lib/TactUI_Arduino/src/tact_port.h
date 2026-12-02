@@ -23,6 +23,15 @@
 #define TACT_I2C_CLOCK 1000000UL
 #endif
 
+// 编译期默认锁帧参数（可被 platformio.ini build_flags 覆盖）。
+// TACT_FRAME_LOCK=0 表示默认全速；TACT_FRAME_LOCK_FPS=0 也视为关闭。
+#ifndef TACT_FRAME_LOCK
+#define TACT_FRAME_LOCK 0
+#endif
+#ifndef TACT_FRAME_LOCK_FPS
+#define TACT_FRAME_LOCK_FPS 60
+#endif
+
 namespace tact {
 
 // 硬件配置。默认值 = ESP32-C3 参考接线：SDA=8 / SCL=9 / 1MHz / 0x3C，
@@ -38,6 +47,11 @@ struct Config
   int pinDown = 4;
   int pinOk = 5;
   int pinBack = 6;
+  // 锁帧（frame lock）：把 update/draw/present 节流到目标帧率。
+  // 默认关闭 = 全速运行（历史行为）。dt 仍按真实经过时间计算，动画速度不变。
+  // 注意：fps 低于约 30 时会撞上内核 dt=33ms 的上限，动画会略慢于真实时间。
+  bool frameLockEnabled = (TACT_FRAME_LOCK != 0);
+  uint16_t frameLockFps = TACT_FRAME_LOCK_FPS; // 1..1000；0 也视为关闭
 };
 
 // 初始化硬件：按键消抖器、I2C 总线恢复、SSD1306（含重试）、异步刷屏流水线
@@ -45,8 +59,14 @@ struct Config
 void begin(const Config &cfg = Config());
 
 // 主循环一帧：真实 dt、按键轮询、自定义输入、update/draw/present、脏页差分、
-// 背压入队/失败重发、心跳日志。内部 vTaskDelay(1)，不人为节流。
+// 背压入队/失败重发、心跳日志。默认全速（仅 vTaskDelay(1) 让出 CPU）；
+// 打开锁帧时先对齐到目标帧率，再执行同样的流程。
 void tick();
+
+// 运行期开关锁帧：on=false 或 fps=0 时恢复全速；否则下一帧起按 1/fps 节流。
+// 只影响 update/draw/present 的调用频率，dt 仍取真实时间，动画轨迹不变。
+// 可在 loop 里随时调用（例如按负载动态降帧），无需重新 begin()。
+void setFrameLock(bool on, uint16_t fps);
 
 // 注册自定义输入源。每帧在 GPIO 按键轮询的同一位置调用 poll()，在其中调
 // tact_key_down()/tact_key_up() 注入按键沿（消抖/长按由调用方负责）。

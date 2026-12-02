@@ -45,6 +45,22 @@ tact::begin(cfg);
 | `i2cClock` | 1000000 | I2C 时钟（`TACT_I2C_CLOCK` 同上） |
 | `oledAddr` | 0x3C | SSD1306 地址 |
 | `pinUp/Down/Ok/Back` | 3/4/5/6 | 按键 GPIO，低有效 + 内部上拉；**设 -1 禁用该键**，改由 `setInput` 注入 |
+| `frameLockEnabled` | false（`TACT_FRAME_LOCK`） | 锁帧总开关；false = 全速运行（历史行为） |
+| `frameLockFps` | 60（`TACT_FRAME_LOCK_FPS`） | 锁帧目标帧率 1..1000；`0` 也视为关闭 |
+
+### 锁帧（frame lock，可选）
+
+锁帧只改变 `update/draw/present` 的调用频率，`dt` 仍取真实经过时间，所以动画速度与
+轨迹不变，只是渲染/入队次数变少。注意目标帧率低于约 30 fps 时会撞上内核 `dt` 截断
+（33 ms）上限，动画会略慢于真实时间。编译期可用 `-DTACT_FRAME_LOCK=1 -DTACT_FRAME_LOCK_FPS=60`
+设置默认值，也可在运行期随时切换：`tact::setFrameLock(true, 75)` / `tact::setFrameLock(false, 0)`。
+
+```cpp
+tact::Config cfg;
+cfg.frameLockEnabled = true;   // 打开锁帧
+cfg.frameLockFps = 60;         // 目标 60 fps
+tact::begin(cfg);
+```
 
 `tact::begin()` 可重复调用：先拆旧刷屏流水线再按新配置重新初始化。
 兼容入口 `tact_port_begin()/tact_port_tick()` 等价于默认配置的 `begin()/tick()`。
