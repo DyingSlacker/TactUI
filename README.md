@@ -90,7 +90,9 @@ GPIO8/9 是 strapping 引脚：上电/复位瞬间不要按住按键，否则进
 & platformio run -t upload --upload-port COM4 -e esp32c3
 ```
 
-## tools/ 目录
+## 工具
+
+tools目录下有配套自检程序，便于Agent自动检测UI与动画变化。
 
 | 文件 | 作用 |
 | --- | --- |
@@ -103,3 +105,12 @@ GPIO8/9 是 strapping 引脚：上电/复位瞬间不要按住按键，否则进
 
 抓取流程：以 `-DTACT_SELFTEST=1` 编译烧录后运行
 `python tools/capture_selftest.py -p COM4`，再逐段对照 `selftest_capture_latest.txt`。
+
+## 致谢
+
+本项目部分参考了以下仓库的视觉设计/代码，感谢各位开发者的无私奉献：
+- puxel：https://github.com/lumpenspace/puxel
+- LUMEN：https://github.com/Xulijun180/LUMEN
+- lilt：https://github.com/chhongzh/lilt
+
+
