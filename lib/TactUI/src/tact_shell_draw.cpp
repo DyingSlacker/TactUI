@@ -1,0 +1,704 @@
+//
+// 全部页面/浮窗/缩放转场绘制（通用机制）。函数体自原 tact_ui.cpp 逐字搬移。
+// 主页/曲线/图标/对话框/加载框的具体内容已倒置到应用侧（src/demo_app.cpp），
+// 这里经 TACT_APP 函数指针表调用；布局、转场、面板、列表、焦点仍由引擎负责。
+//
+
+#include "tact_internal.h"
+
+namespace tacti {
+
+// inv = true：用异或绘制。卡片展开/收起期间背景是白填充（或黑底 XOR 文字），
+// 行内那套“白轨道 / 黑滑块”会看不见或反相，必须整体取反。
+static void drawSwitch(Item *m, float x, float y, float f, bool inv = false)
+{
+  const float a = m->a->x, b = m->b->x;
+  const float lo = min(a, b), hi = max(a, b);
+  const bool on = clamp01((a + b) / 2.f) > .5f;
+  const int kx = JR(x + 2 + lo * 8), kw = JR(5 + (hi - lo) * 8);
+  const int ix = JR(x), iy = JR(y);
+  const int mOn = inv ? 2 : 1, mOff = inv ? 2 : 0;
+  if (on)
+  {
+    rect(ix, iy, 17, 9, mOn, f);
+    rect(kx, iy + 2, kw, 5, mOff);
+  }
+  else
+  {
+    const int boxs[4][4] = {{0, 0, 17, 1}, {0, 8, 17, 1}, {0, 1, 1, 7}, {16, 1, 1, 7}};
+    for (int i = 0; i < 4; i++)
+      rect(ix + boxs[i][0], iy + boxs[i][1], boxs[i][2], boxs[i][3], mOn, f);
+    rect(kx, iy + 2, kw, 5, mOn, f);
+  }
+}
+
+// 缩放转场里把内容坐标按 rowS 位移到卡片中心。引擎列表/焦点与应用侧曲线页共用。
+void place(float ax, float ay, float r)
+{
+  if (!g_Zactive)
+  {
+    DX = DY = 0;
+    return;
+  }
+  const float k = rowS[clampi(JR(r), 0, 3)].x - 1.f;
+  DX = JR(Zx - 64.f + (ax - 64.f) * k);
+  DY = JR(Zy - 32.f + (ay - 32.f) * k);
+}
+
+// 画一层列表。mode：0 = 静止，+1 = 层间滑入的那层，-1 = 滑出的那层。
+// 行位移 = 页面行弹簧（图标页→列表）+ 层间滑动的 dx。
+static void drawListLevel(const Level &L, int mode, float e, bool active)
+{
+  for (int i = 0; i < L.count; i++)
+  {
+    Item *m = L.items[i];
+    if (active && i == L.sel && e > .002f)
+      continue;
+    const int r = clampi(JR(clampf((i * 16.f - L.cam.x) / 16.f, 0.f, 3.f)), 0, 3);
+    // HTML 保留浮点 x 到 text()/rect() 内部逐列取整，不要提前取整。
+    const float x = (1.f - pageRows[r].x) * 128.f + nestDx(r, mode);
+    if (fabsf(x) >= 128.f)
+      continue;
+    const float y = i * 16.f - L.cam.x + (active ? (i - L.sel) * e * 12.f : 0.f);
+    // 非缩放转场时 place() 只把 DX/DY 清零，整行的可见范围就是 [y+3, y+12)。
+    // 完全离屏的行直接跳过：rect() 虽然会裁剪，但 text() 仍要为每行每个亮点
+    // 逐列逐位调用它。SYSTEM 有 6 行而屏上只能放 4 行，平时两行白跑上千次。
+    // 缩放转场里 rowS 的位移会把离屏行挪进视野，所以 g_Zactive 时不做这个跳过。
+    if (!g_Zactive && (y >= 64.f || y + 12.f <= 0.f))
+      continue;
+    const float f = active ? 1.f - clamp01(e) : 1.f;
+    const int on = active && i == L.sel ? SINK : 0;
+    place(30, y + 8, y / 16.f);
+    text(m->n, x + 6 + on, y + 4 + on, 1, 1, f);
+    place(110, y + 8, y / 16.f);
+    // OPTS/TIME/NUM 的右侧值都是同一套右对齐绘制，先选字符串再画一次。
+    // 每种 kind 仍只调用一次 clockText/intStr，字符串缓冲轮转顺序不变。
+    const char *rv = 0;
+    if (m->kind == K_OPTS)
+      rv = m->opts[m->i];
+    else if (m->kind == K_TIME)
+      rv = clockText(m->time);
+    else if (m->kind == K_NUM)
+      rv = intStr(m->v);
+    if (m->kind == K_GROUP || m->kind == K_INFO)
+      text(">", x + 116 + (active && i == L.sel ? arrow.x * 4.f : 0.f), y + 4, 1, 1, f);
+    if (rv)
+      text(rv, x + 121 - width(rv), y + 4, 1, 1, f);
+    if (m->kind == K_SWITCH)
+    {
+#if TACT_SELFTEST
+      if (active && i == L.sel)
+        g_dbgSelDrawn = 1;
+#endif
+      drawSwitch(m, x + 104, y + 3, f);
+    }
+  }
+}
+
+// 图标页布局/翻页/抬升/名称提示是通用机制；图标画笔本身在应用侧（TACT_APP.drawIcon）。
+static void drawIcons()
+{
+  auto off = [&](int r) { return JR((1.f - pageRows[r].x) * 128.f); };
+  const int head = off(0), mid = off(1), foot = off(3);
+  text("MENU", head + 3, 2);
+  rect(head + 89, 5, 36, 1);
+  rect(head + 89 + JR(clampf(pageA.x / 7.f, 0.f, 1.f) * 26.f), 4, 10, 3);
+  rect(head, 11, 128, 1);
+  for (int n = 0; n < 8; n++)
+  {
+    const bool sel = n == pick;
+    const int tx = 2 + (n % 4) * 32;
+    // HTML: Math.round((Math.floor(n/4) - menu.x) * 128)，先乘后取整。
+    const int rel = JR(((float)(n >> 2) - menu.x) * 128.f);
+    const int X = mid + tx + rel;
+    const int on = sel ? SINK : 0;
+    const int lift = sel ? JR(max(0.f, hop.x) * .5f) : 0;
+    if (abs(rel) >= 128 || X < -30 || X > 128)
+      continue;
+    if (!sel || fabsf(card.lo.x - (float)X) > 5.f)
+      frameRect(X, 15, 28, 26);
+    TACT_APP.drawIcon(n, X + 5 + on, 19 + on - lift, sel ? clampf(since / .45f) : 1.f,
+                      TACT_APP.iconOn(n));
+  }
+  rect(foot, 46, 128, 1);
+  const int rise = JR((1.f - clampf(since / .16f)) * 8.f);
+  Item *selItem = g_root[pick];
+  clipTop = 49;
+  clipBottom = 62;
+  text(selItem->n, foot + 3, 52 + rise);
+  // 右下角只显示操作提示：可进入的子页面显示 >，开关显示当前状态，
+  // 其余（信息/关机/曲线等）不显示，去掉原来那行冗余状态文字。
+  if (selItem->sub || selItem->kind == K_CHART)
+    text(">", foot + 125 - width(">"), 52 + rise);
+  else if (selItem->kind == K_SWITCH)
+  {
+    const char *v = selItem->on ? "ON" : "OFF";
+    text(v, foot + 125 - width(v), 52 + rise);
+  }
+  clipTop = 0;
+  clipBottom = 64;
+}
+
+// 图标：由笔划进度弹簧驱动（toast 用 tick、对话框用 dlgTick，共用同一套段表）。
+// 对勾/叉/警告/问号是"折线段表 + 进度截断"，烟花是进度的纯函数（无随机、无额外弹簧）。
+// 对勾段表与原 7 点逐字一致，保证旧 CHECK 路径像素逐位不变。
+struct IconSeg { int8_t x, y, w, h; };
+static const IconSeg ICON_CHECK[7] = {
+    {0, 3, 2, 1}, {1, 4, 2, 1}, {2, 5, 2, 1}, {3, 4, 2, 1},
+    {4, 3, 2, 1}, {5, 2, 2, 1}, {6, 1, 2, 1}};
+// 加粗 X：两条 2px 斜臂，顶底 ##...##、次外 .##.##.、中心两行 ..###..。
+// 6 行 7 列（比细版宽一列，toast/对话框右侧仍有余量）。
+// 注意 drawIconSegs 用 XOR(mode=2) 画段：重叠段会互相抵消。10 段互不重叠，
+// 中心拆成上下两个 3x1 段，不能共用同一块。
+static const IconSeg ICON_CROSS[10] = {
+    {0, 0, 2, 1}, {1, 1, 2, 1}, {2, 2, 3, 1}, {4, 4, 2, 1}, {5, 5, 2, 1},
+    {5, 0, 2, 1}, {4, 1, 2, 1}, {2, 3, 3, 1}, {1, 4, 2, 1}, {0, 5, 2, 1}};
+// 警告：1px 空心三角轮廓（顶点 → 左斜边 → 底边 → 右斜边），内部留空，
+// 最后感叹号竖条与点。8 行高让点与底边之间留出一行空隙，避免糊在一起。
+static const IconSeg ICON_WARN[19] = {
+    {3, 0, 2, 1},
+    {2, 1, 1, 1}, {2, 2, 1, 1}, {1, 3, 1, 1}, {1, 4, 1, 1}, {0, 5, 1, 1}, {0, 6, 1, 1},
+    {0, 7, 2, 1}, {2, 7, 2, 1}, {4, 7, 2, 1}, {6, 7, 2, 1},
+    {7, 6, 1, 1}, {7, 5, 1, 1}, {6, 4, 1, 1}, {6, 3, 1, 1}, {5, 2, 1, 1}, {5, 1, 1, 1},
+    {3, 2, 2, 2}, {3, 5, 2, 1}};
+// 加粗问号（对话框 ASK 变体）：顶弧 → 右下钩 → 斜收 → 点。
+// 7 行 6 列，笔画由 1px 加粗到 2px；仍 7 段。drawIconSegs 用 XOR(mode=2)
+// 画段，各段互不重叠，中心斜收不共用像素，避免翻转抵消。
+static const IconSeg ICON_ASK[7] = {
+    {1, 0, 4, 1}, {0, 1, 2, 1}, {4, 1, 2, 1}, {4, 2, 2, 1},
+    {3, 3, 2, 1}, {2, 4, 2, 1}, {2, 6, 2, 1}};
+
+static void drawIconSegs(const IconSeg *seg, int count, int sx, int ty, float prog)
+{
+  const int n = JR(clamp01(prog) * (float)count);
+  for (int i = 0; i < n; i++)
+    rect(sx + seg[i].x, ty + seg[i].y, seg[i].w, seg[i].h, 2);
+}
+
+// 烟花：8 方向粒子从中心随进度向外迸发，后半程带拖尾粒子，起划瞬间中心闪光。
+static void drawIconParty(int sx, int ty, float prog)
+{
+  const float p = clamp01(prog);
+  if (p <= .05f)
+    return;
+  static const float dir[8][2] = {{1, 0}, {.7f, .7f}, {0, 1}, {-.7f, .7f},
+                                  {-1, 0}, {-.7f, -.7f}, {0, -1}, {.7f, -.7f}};
+  const float r = p * 5.f;
+  const int cx = sx + 3, cy = ty + 3;
+  for (int i = 0; i < 8; i++)
+  {
+    rect(cx + JR(dir[i][0] * r), cy + JR(dir[i][1] * r), 1, 1, 2);
+    if (p > .45f)
+      rect(cx + JR(dir[i][0] * r * .55f), cy + JR(dir[i][1] * r * .55f), 1, 1, 2);
+  }
+  if (p < .3f)
+    rect(cx, cy, 1, 1, 2);
+}
+
+// 曲线页内容（ROOM/温度/折线）在应用侧；这里只保留通用的 toast 内容绘制。
+static void toastContent(int x, int y)
+{
+  // 卡片宽度用缓动后的 g_toastW，文字位置按当前文本宽度居中；
+  // 连续提示换文字时卡片平滑伸缩，不会从纯白重来。
+  const float tw = g_toastW;
+  const float full = width(toastText) + 16.f + (toastIcon ? 11.f : 0.f);
+  const int sx = 64 - JR((full - 16.f) / 2.f);
+  const int ty = errLook ? y + 21 : y + 6;
+
+  // 与缩放卡片同款：白色填充随弹出进度碎成点阵退为黑色，内容异或到填充上，
+  // 于是文字从“白底黑字”自然过渡成“黑底白字”。关闭时反向聚成白色再消失。
+  // 填充走独立弹簧：展开用 1.3x 慢弹簧拉长“白碎成点阵”，关闭在 updateFeedback
+  // 里换成更快的响应，让实心白赶在卡片收拢前聚齐。
+  const float density = clamp01(1.f - 1.2f * toastMix.x);
+  rect(x, y, tw, cardH(), 0);       // 先清空卡片内部
+  if (density > 0.f)
+    rect(x, y, tw, cardH(), 1, density); // 白 -> 黑抖动填充
+
+  if (errLook)
+  {
+    text("ERROR", x + 5, y + 4, 1, 2);
+    rect(x, y + 14, tw, 1, 2);
+  }
+  switch (toastIcon)
+  {
+  case TACT_TOAST_CHECK: drawIconSegs(ICON_CHECK, 7, sx, ty, tick.x); break;
+  case TACT_TOAST_CROSS: drawIconSegs(ICON_CROSS, 10, sx + 1, ty, tick.x); break;
+  case TACT_TOAST_WARN:  drawIconSegs(ICON_WARN, 19, sx, ty, tick.x); break;
+  case TACT_TOAST_PARTY: drawIconParty(sx, ty, tick.x); break;
+  }
+  text(toastText, sx + (toastIcon ? 11 : 0), ty, 1, 2);
+}
+
+// 通用对话框内容（应用侧 dlgContent 为空时使用）：变体动画图标 + 标题 + 正文 +
+// 按属性排布的按钮——双键左取消/右确认，单键居中（焦点卡片始终附着在选中键上）。
+// 图标与 toast 共用段表与进度截断，进度来自 dlgTick（卡片展开 70% 后起划）。
+static void dlgBody(int x, int y)
+{
+  // 卡片高 52、内容原点 cy=6。标题区（图标/标题/分隔线）用 y+5/y+4/y+14：
+  // 绝对位置比最初的 48 高卡片上移 2px，消掉标题上方多出来的留白；正文仍用
+  // y+20 保持原位；按钮区用 y+32/y+36 下移 2px。正文与分隔线、按钮之间的
+  // 空隙各由 3px 增到 5px，卡片下方的留白回到最初值。
+  // 标题与正文在 116px 卡片内水平居中；按钮文字仍在各自按钮框内居中。
+  // 收尾动画期间 screen 已离开 SC_DIALOG、cur() 回落到列表项，内容必须继续
+  // 按记录下来的对话框项绘制，否则关闭的半路会突然变成一行的名字。
+  const Item *it = dlgItem ? dlgItem : cur();
+  const char *ok = it->btnOk ? it->btnOk : "OK";
+  switch (it->dlgKind)
+  {
+  case TACT_DLG_DONE:  drawIconSegs(ICON_CHECK, 7, x + 7, y + 5, dlgTick.x); break;
+  case TACT_DLG_ASK:   drawIconSegs(ICON_ASK, 7, x + 8, y + 5, dlgTick.x); break;
+  case TACT_DLG_WARN:  drawIconSegs(ICON_WARN, 19, x + 6, y + 4, dlgTick.x); break;
+  case TACT_DLG_ERROR: drawIconSegs(ICON_CROSS, 10, x + 7, y + 5, dlgTick.x); break;
+  }
+  text(it->n, x + (116 - width(it->n)) / 2.f, y + 5);
+  rect(x, y + 14, 116, 1);
+  if (it->info && it->info[0])
+    text(it->info, x + (116 - width(it->info)) / 2.f, y + 20);
+  if (it->btnCancel)
+  {
+    const int o0 = choice == 0 ? SINK : 0, o1 = choice == 1 ? SINK : 0;
+    if (choice != 0)
+      frameRect(x + 8, y + 32, 48, 15);
+    text(it->btnCancel, x + 8 + (48 - width(it->btnCancel)) / 2.f + o0, y + 36 + o0);
+    if (choice != 1)
+      frameRect(x + 64, y + 32, 44, 15);
+    text(ok, x + 64 + (44 - width(ok)) / 2.f + o1, y + 36 + o1);
+  }
+  else
+    text(ok, x + 34 + (48 - width(ok)) / 2.f + SINK, y + 36 + SINK);
+}
+
+// 内容接缝：应用自定义 dlgContent 优先，否则走引擎通用布局。
+static void dlgContentRoute(int x, int y)
+{
+  if (TACT_APP.dlgContent)
+    TACT_APP.dlgContent(x, y);
+  else
+    dlgBody(x, y);
+}
+
+// toast 卡片直接由光标四边弹簧画出来（demo 的核心思路）：弹出时四边形变到
+// 卡片矩形，关闭时目标回原光标，回弹和任何其他焦点移动完全一致；全程只有
+// 一张卡，不会出现“卡片还没回去、原位又冒出一张”或空框残留。
+static void drawFloatingCard()
+{
+  const float m = clamp01(toast.x);
+  if (m <= CARD_DRAW_MIN)
+    return;
+  const R b = focusRect();
+  // 错误卡片与 SYNC 加载框共用同一根抖动弹簧：错误是弹出时自抖，加载框是被按键触发。
+  const int shakeX = (errLook || g_shownLoad) ? JR(shake.x) : 0;
+  const int X = JR(b.x) + shakeX, Y = JR(b.y);
+  const int W = max(3, JR(b.w)), H = max(3, JR(b.h));
+  // 卡片消费按压位移 SINK（与对话框按钮同款 press 弹簧）：按下时整窗下沉、
+  // 阴影留在原位，松开弹起。加载框/进入途中 press 未触发，SINK 为 0 不受影响。
+  const int sink = SINK;
+  if (m > .4f)
+    dim();
+  cardShell(X, Y, W, H, sink, m > .1f, true, H > 8);
+  if (m > .35f)
+  {
+    if (g_shownLoad)
+      withCardContent(X, Y, W, H, sink, TACT_APP.loadContent, 36, 14);
+    else
+      withCardContent(X, Y, W, H, sink, toastContent, 64 - JR(g_toastW / 2.f),
+                      32 - JR(cardH() / 2.f));
+  }
+  else if (!floatOpen() && !g_shownLoad)
+  {
+    // 关闭尾段：卡片仍在收拢时继续画内容，让反向聚白的填充跟到卡片消失为止；
+    // 原门限 .35 会在白还没聚齐时截断内容，视觉上是硬切。加载框没有填充动画，
+    // 保持原门限让它提前让位。
+    withCardContent(X, Y, W, H, sink, toastContent, 64 - JR(g_toastW / 2.f),
+                    32 - JR(cardH() / 2.f));
+  }
+}
+
+typedef void (*PageFn)();
+
+// 缩放转场只需要知道“卡片区域里新画了哪些像素”，不需要旧画面的整屏备份：
+// 卡片在转场开始时已被清成 0，卡片外自始至终没有被写过。1 位/像素即可。
+static uint8_t g_zoomMask[128 * 64 / 8];
+
+// 把 [x0,x1)×[y0,y1) 里已点亮的像素记进 1bpp 掩码；坐标必须已裁剪到屏幕内。
+static void zoomCapture(int x0, int y0, int x1, int y1)
+{
+  memset(g_zoomMask, 0, sizeof(g_zoomMask));
+  for (int y = y0; y < y1; y++)
+  {
+    const uint8_t *row = fb + y * 128;
+    const int base = y * 128;
+    for (int x = x0; x < x1; x++)
+      if (row[x])
+        g_zoomMask[(base + x) >> 3] |= (uint8_t)(1u << (x & 7));
+  }
+}
+
+// 与原来 `if (g_layer[i]) fb[i] ^= 1;` 逐像素等价，只是按位查。
+static void zoomXor(int x0, int y0, int x1, int y1)
+{
+  for (int y = y0; y < y1; y++)
+  {
+    uint8_t *row = fb + y * 128;
+    const uint8_t *m = g_zoomMask + ((y * 128) >> 3);
+    for (int x = x0; x < x1; x++)
+      if (m[x >> 3] & (1u << (x & 7)))
+        row[x] ^= 1;
+  }
+}
+
+static void zoomCard(PageFn page, float z, R f)
+{
+  const float p = clampf(z, -.14f, 1.f);
+  const int X = JR(lerpf(f.x, -2.f, p)), Y = JR(lerpf(f.y, -2.f, p));
+  const int X2 = JR(lerpf(f.x + f.w, 130.f, p)), Y2 = JR(lerpf(f.y + f.h, 66.f, p));
+  const int W = X2 - X, H = Y2 - Y;
+  rect(X - 1, Y - 1, W + 4, H + 4, 0);
+  if (p < .22f)
+    TACT_APP.drawIcon(pick, JR(X + W / 2.f) - 9, JR(Y + H / 2.f) - 9, 1.f,
+                      TACT_APP.iconOn(pick));
+  else
+  {
+    Zx = X + W / 2.f;
+    Zy = Y + H / 2.f;
+    g_Zactive = true;
+    clipL = max(0, X + 1);
+    clipR = min(128, X2 - 1);
+    clipTop = max(0, Y + 1);
+    clipBottom = min(64, Y2 - 1);
+    page();
+    g_Zactive = false;
+    DX = DY = 0;
+    clipL = 0;
+    clipR = 128;
+    clipTop = 0;
+    clipBottom = 64;
+  }
+  // 卡片外没被改过（page() 已裁剪，图标 18×18 也落在卡片内），所以不还原整屏；
+  // 只把卡片里的新内容收进掩码，清空卡片，再按抖动密度与掩码合成。
+  const int x0 = max(0, X), y0 = max(0, Y), x1 = min(128, X2), y1 = min(64, Y2);
+  zoomCapture(x0, y0, x1, y1);
+  rect(X, Y, W, H, 0);
+  rect(X, Y, W, H, 1, clampf(1.f - p * 1.2f));
+  zoomXor(x0, y0, x1, y1);
+  frameRect(X, Y, W, H);
+  shadow(X, Y, W, H);
+}
+
+// 面板 OPTS/TIME 居中后的过冲位移：与内联表达式逐位相同，只统一写法。
+// 数值面板 NUM 的 shift 是 vx-to 的另一种写法，浮点舍入未必逐位相等，保持原样。
+static inline float overshootShift(float ex, float from, float to)
+{
+  return (ex - 1.f) * (to - from);
+}
+
+// 面板内容的三个分支各自独立：OPTS 轮盘、TIME 时分、NUM 数字槽。
+// 函数体是原语句逐字搬移，只把只读的 ex/e/row 作为参数传入；
+// 调用点保持原来 if 链的顺序，所以逐帧输出不变（自检哈希可验证）。
+
+// OPTS：e<.95 时值从右对齐位置滑向居中放大，e>.95 后画轮盘。
+static void drawOptsPanel(Item *it, float ex, float e, float row)
+{
+  const char *word = it->opts[it->i];
+  if (e < .95f)
+    text(word, lerpf(121.f - width(word), 64.f - width(word, 2.f) / 2.f, ex), lerpf(row + 4, 30, ex),
+         max(1.f, lerpf(1.f, 2.f, ex)), 2);
+  else
+  {
+    // expand 的过冲必须继续作用到居中后的选项，否则回弹在 e>.95 时被丢掉。
+    const float shift = overshootShift(ex, 121.f - width(word), 64.f - width(word, 2.f) / 2.f);
+    clipTop = 18;
+    clipBottom = 58;
+    for (int n = 0; n < it->optc; n++)
+    {
+      const float q = n - wheel.x;
+      const float k = fabsf(q) < .5f ? 2.f : 1.f;
+      text(it->opts[n], 64 - width(it->opts[n], k) / 2.f + shift, 37 + q * 15 - 3.5f * k, k, 2);
+    }
+    clipTop = 0;
+    clipBottom = 64;
+  }
+}
+
+// TIME：e<.95 时整串时钟滑向居中放大，e>.95 后拆成两段数字 + 冒号 + 选中高亮。
+static void drawTimePanel(Item *it, float ex, float e, float row)
+{
+  const char *str = clockText(it->time);
+  if (e < .95f)
+    text(str, lerpf(121.f - width(str), 64.f - width(str, 3.f) / 2.f, ex), lerpf(row + 4, 28, ex),
+         max(1.f, lerpf(1.f, 3.f, ex)), 2);
+  else
+  {
+    const float shift = overshootShift(ex, 121.f - width(str), 64.f - width(str, 3.f) / 2.f);
+    // 只有被调整的那一段数字随 timeDigit 轻弹，另一个保持不动。
+    for (int i = 0; i < 2; i++)
+      text(pad2(it->time[i]), SEG[i] + 2 + shift, 28 + (seg == i ? timeDigit.x * 2.f : 0.f), 3);
+    text(":", 56 + shift, 28, 3);
+    rect(segX.x + shift, 25, 37, 27, 2);
+  }
+}
+
+// NUM：e<.95 时整串数字滑向居中放大，e>.95 后逐位滚动 + 底部进度条。
+static void drawNumPanel(Item *it, float ex, float e, float row, const char *value)
+{
+  const float k = max(1.f, lerpf(1.f, 3.f, ex));
+  const float vx = lerpf(121.f - width(value), 64.f - width(value, 3.f) / 2.f, ex), vy = lerpf(row + 4, 22, ex);
+  if (e > .95f)
+  {
+    // e>.95 后不再用 vx，必须把 expand 的过冲显式补到居中槽位上，
+    // 否则数字滑到中间后的回弹完全看不见。
+    const float shift = vx - (64.f - width(value, 3.f) / 2.f);
+    // 放宽裁剪，让数字滚动末端的过冲（约 3~4px）真正显示出来。
+    clipTop = 18;    // 上边线在 y=16，留出 1px 空隙
+    clipBottom = 47; // 进度条框从 y=48 开始，不能越过
+    const float right = 64.f + width(value, 3.f) / 2.f;
+    static const float DIGIT_STEP = 25.f;
+    for (int p = 0; p < 3; p++)
+    {
+      Slot &o = slots[p];
+      const float dx = right - 15 - p * 18.f + shift, q = o.s.x;
+      if (o.now != ' ')
+        text(charStr(o.now), dx, 22 + q * DIGIT_STEP, 3, 2);
+      if (o.old != ' ' && fabsf(q) > .02f)
+      {
+        // 旧数字用更内层的裁剪带：它正往边框方向滚出去，贴边时被切出的
+        // 1 行像素会随取整一闪一闪。内层裁剪让它提前干净地消失。
+        clipTop = 20;
+        clipBottom = 45;
+        text(charStr(o.old), dx, 22 + (q - o.dir) * DIGIT_STEP, 3, 2);
+        clipTop = 18;
+        clipBottom = 47;
+      }
+    }
+    clipTop = 0;
+    clipBottom = 64;
+  }
+  else
+    text(value, vx, vy, k, 2);
+  if (e > .5f)
+  {
+    const float a = clampf((e - .5f) * 2.f);
+    frameRect(8, 48, 110, 8);
+    rect(10, 50, 106.f * clampf(bar.x / 100.f, 0.f, 1.f) * a, 4);
+  }
+}
+
+// 展开中的焦点卡片：清框、填充、内容随光标位移、按 kind 画放大面板、边框。
+// 原来是 drawFocus 的 else 分支，整体搬移，参数沿用原来的局部同名值。
+static void drawExpandCard(Item *it, float x, float y, float w, float h, int sink, float ex, float e)
+{
+  rect(x, y, w, h, 0);
+  rect(x, y, w, h, 1, clampf(fill.x - e * 1.2f));
+  DX = JR(sink + (screen == SC_PANEL ? nudge.x * e : 0.f));
+  DY = JR(sink);
+  const float row = lvl().sel * 16.f - lvl().cam.t;
+  // intStr 用的是轮转缓冲：必须仍在画标题之前取，字符串内容才和原来一致。
+  const char *value = it->kind == K_NUM ? intStr(it->v) : "";
+  text(it->n, lerpf(6, 8, ex), lerpf(row + 4, 7, ex), 1, 2);
+  if (e > .5f)
+    rect(card.lo.x + 1, card.tp.x + 15, (w - 2) * clampf((e - .5f) * 2.f), 1);
+  if (it->kind == K_OPTS)
+    drawOptsPanel(it, ex, e, row);
+  if (it->kind == K_TIME)
+    drawTimePanel(it, ex, e, row);
+  if (it->kind == K_NUM)
+    drawNumPanel(it, ex, e, row, value);
+  // 展开/收起期间选中行由这张卡片绘制（drawList 会跳过它）。没有面板的类型
+  // 必须自己把行右侧的信息补画出来，否则从面板退回列表、光标马上移到开关行时，
+  // 开关会消失到 expand 落回 0.002 为止——也就是几百毫秒。
+  if (it->kind == K_SWITCH || it->kind == K_GROUP || it->kind == K_INFO)
+  {
+    const int sdx = DX, sdy = DY;
+    DX = DY = 0; // 行内开关/箭头不跟 SINK 位移，和 drawList 的取位保持一致
+    if (it->kind == K_SWITCH)
+    {
+      drawSwitch(it, 104.f, row + 3.f, 1.f, true);
+#if TACT_SELFTEST
+      g_dbgSelDrawn = 1;
+#endif
+    }
+    else
+      text(">", 116.f + arrow.x * 4.f, row + 4.f, 1, 2);
+    DX = sdx;
+    DY = sdy;
+  }
+  DX = DY = 0;
+  frameRect(x, y, w, h);
+}
+
+static void drawFocus(const R *fixed)
+{
+  Item *it = cur();
+  const float ex = expand.x, e = clamp01(ex);
+  if (g_Zactive)
+  {
+    const R b = fixed ? *fixed : focusRect();
+    if (zoomPage == 1)
+      place(b.x, b.y, 2);
+    else
+      place(30, b.y + 7, b.y / 16.f);
+  }
+  const int sink = errLook ? 0 : SINK;
+  const R box = fixed ? *fixed : focusRect();
+  const float baseX = box.x + (screen == SC_PANEL ? nudge.x : 0.f), baseY = box.y;
+  const float x = baseX + sink, y = baseY + sink;
+  const float w = max(1.f, box.w), h = max(1.f, box.h);
+
+  // 卡片 116x52（y=6..58）；正文与按钮间距在 dlgBody 里拉开。
+  popup(dlg.x, &dlgFrom, 116, 52, 0, 0, dlgContentRoute);
+
+  // demo：浮窗期间光标框本身就形变成为卡片，所以这里直接让位，
+  // 不能另画一个焦点框；关闭后 toast.x 归 0，同一组四边弹簧自然弹回原位。
+  if (toast.x > CARD_DRAW_MIN)
+    return;
+
+  if (charge > 0.f && e < .01f)
+  {
+    // 长按充能：焦点框内部从下往上被填白。
+    rect(x, y, w, h, 0);
+    frameRect(x, y, w, h);
+    text(it->n, 6 + sink, lvl().sel * 16.f - lvl().cam.t + 4 + sink);
+    rect(x + 1, y + 1, (w - 2) * charge, h - 2, 2);
+  }
+  else if (e < .002f)
+    rect(x, y, w, h, 2);
+  else
+    drawExpandCard(it, x, y, w, h, sink, ex, e);
+
+  // 投影只给成块的焦点加：4~8px 宽的窄条/小方块带上向右下错位的阴影后，
+  // 边界会糊成一圈厚边，看着像描边卡片而不是一块白。窄的保持纯白块。
+  if (h > 8.f && w > 8.f)
+    shadow(baseX, baseY, w, h, sink);
+  if (thumbShow.x > .01f)
+  {
+    const int sx = 128 - JR(thumbShow.x * 3.f);
+    rect(sx - 1, 0, 4, 64, 0);
+    rect(sx, 2 + JR(thumb.x * 46.f), 2, 14);
+  }
+}
+static void pageDraw()
+{
+  if (zoomPage == 1)
+  {
+    TACT_APP.drawWidget(0, 1.f);
+    const R r = TACT_APP.widgetAnchor(0);
+    drawFocus(&r);
+  }
+  else
+  {
+    const bool outLayer = nestOther >= 0 && nestOther < LEVEL_MAX && screen == SC_LIST;
+    const bool slide = screen == SC_LIST && (outLayer || nestFlying);
+    if (outLayer)
+    {
+      // 父/子两层一起滑：出去的那层往反方向走，出来的那层补位。
+      // 卡片只有一张，已经飞到新层的第一项上了，所以滑出的那层不再画光标。
+      drawListLevel(g_levels[nestOther], -1, g_pageE, true);
+    }
+    drawListLevel(lvl(), slide ? 1 : 0, g_pageE, true);
+    drawFocus(g_pageSub ? 0 : &subRect);
+  }
+}
+
+static void draw()
+{
+#if TACT_SELFTEST
+  g_dbgSelDrawn = 0;
+#endif
+  memset(fb, 0, sizeof(fb));
+  DX = DY = 0;
+  SINK = JR(clampf(press.x, -.5f, 1.f) * SHADOW);
+  const float e = clamp01(expand.x), vis = clamp01(show.x);
+  g_pageE = e;
+  if (screen == SC_SLEEP && clockT > .5f)
+    return;
+
+  // toast 模态期间背景不吃按压位移：SINK 只留给浮窗卡片消费，
+  // 否则背景选中行文字/图标会跟着按下位移（修复"按 toast 却动背景字"）。
+  const int bgSink = SINK;
+  if (toastBlocking())
+    SINK = 0;
+
+  bool p0 = false, p1 = false;
+  for (int r = 0; r < 4; r++)
+  {
+    if (pageRows[r].x < .999f)
+      p0 = true;
+    if (pageRows[r].x > .001f)
+      p1 = true;
+  }
+  if (p0)
+  {
+    if (widgetFlying)
+    {
+      // 小组件屏间翻页：旧屏往反方向滑出、新屏补位，与主页⇄小组件同款对滑。
+      const float q = widgetPos.x;
+      const int dir = g_widget > g_widgetFrom ? 1 : -1;
+      SLIDE_Y = -dir * JR(q * 64.f);
+      TACT_APP.drawWidget(g_widgetFrom, vis);
+      SLIDE_Y = dir * JR((1.f - q) * 64.f);
+      TACT_APP.drawWidget(g_widget, vis);
+      SLIDE_Y = 0;
+    }
+    else
+    {
+      const float c = chartPos.x;
+      // 用 SLIDE_Y 而不是 DY：drawWidget() 内部的 place() 会把 DY 清零，
+      // 原来曲线页一上来就停在最终位置，只有主页在滑走，转场显得不自然。
+      if (c < .999f)
+      {
+        SLIDE_Y = -JR(c * 64.f);
+        TACT_APP.drawHome(vis);
+      }
+      if (c > .001f)
+      {
+        SLIDE_Y = JR((1.f - c) * 64.f);
+        TACT_APP.drawWidget(g_widget, 1.f);
+      }
+      SLIDE_Y = 0;
+    }
+  }
+  if (p1)
+  {
+    const float z = zoom.x;
+    const bool sub = inSub();
+    g_pageSub = sub;
+    bool still = true;
+    for (int r = 0; r < 4; r++)
+      if (fabsf(rowS[r].x - 1.f) >= .012f || fabsf(rowS[r].v) >= .2f)
+        still = false;
+    if (!sub && fabsf(z) < .012f && fabsf(zoom.v) < .25f)
+    {
+      drawIcons();
+      drawFocus(0);
+    }
+    else if (sub && z > .985f && still)
+      pageDraw();
+    else
+    {
+      const int keep = SINK;
+      SINK = 0;
+      drawIcons();
+      const int tx = 2 + (pick % 4) * 32;
+      rect(tx, 15, 28, 26, 0);
+      if (z > .12f)
+        dim();
+      SINK = keep;
+      zoomCard(pageDraw, z, makeR((float)tx, 15.f, 28.f, 26.f));
+    }
+  }
+  else
+    drawFocus(0);
+
+  SINK = bgSink;
+  drawFloatingCard();
+#if TACT_SELFTEST
+  // 探针：本帧结束时的选中项类型（仅自检固件使用）。
+  g_dbgSelSwitch = (screen == SC_LIST && cur()->kind == K_SWITCH) ? 1 : 0;
+#endif
+}
+
+} // namespace tacti
+
+using namespace tacti;
+
+void tact_draw() { draw(); }

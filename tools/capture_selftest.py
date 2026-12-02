@@ -1,0 +1,55 @@
+# -*- coding: utf-8 -*-
+"""抓取自检串口输出，默认写到脚本同目录的 selftest_capture_latest.txt。
+
+用法:
+    python capture_selftest.py [-p COM4] [-o 输出文件]
+端口也可用环境变量 TACT_PORT 指定。
+"""
+import argparse
+import io
+import os
+import sys
+import time
+
+import serial
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Capture TactUI selftest output from serial.")
+    ap.add_argument("-p", "--port", default=os.environ.get("TACT_PORT", "COM4"),
+                    help="serial port; defaults to env TACT_PORT, else COM4")
+    ap.add_argument("-o", "--out", default=os.path.join(HERE, "selftest_capture_latest.txt"),
+                    help="output file; defaults to selftest_capture_latest.txt next to this script")
+    args = ap.parse_args()
+
+    s = serial.Serial(args.port, 115200, timeout=1)
+    s.dtr = False           # DTR 接 SCL/GPIO9，必须保持 False
+    s.rts = True            # RTS 拉低 EN 复位
+    time.sleep(0.15)
+    s.rts = False           # 释放复位，进入正常启动
+    s.reset_input_buffer()
+
+    lines = []
+    deadline = time.time() + 90
+    while time.time() < deadline:
+        raw = s.readline()
+        if not raw:
+            continue
+        text = raw.decode("utf-8", "replace").rstrip("\r\n")
+        lines.append(text)
+        if text.startswith("DIALOG:"):
+            break
+    s.close()
+
+    with io.open(args.out, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    print("captured %d lines -> %s" % (len(lines), args.out))
+    for l in lines:
+        if l.startswith(("ALL:", "TAIL:", "FALL:", "WALL:", "TALL:", "DALL:", "LEVELS:", "NEST:", "SWITCH:", "WIDGET:", "TOAST:", "DIALOG:")):
+            print(l)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,507 @@
+//
+// TactUI - ESP32-C3 / Arduino 演示入口
+//
+// UI 内核在 lib/TactUI（硬件无关），平台适配在 lib/TactUI_Arduino
+// （SSD1306 raw Wire 驱动 + 异步刷屏流水线 + 按键消抖）。
+// 本文件只剩 Arduino 入口和确定性自检脚本。
+//
+
+#include <Arduino.h>
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#include "tact_ui.h"
+#include "tact_port.h"
+
+// ---------------------------------------------------------------------------
+// 确定性自检（仅 -DTACT_SELFTEST=1 时编译，正常固件完全不含这段代码）
+// 用固定 dt + 脚本化按键跑一遍全部界面，把真正送屏的打包缓冲做 FNV-1a 哈希
+// 逐帧打印。UI 内核不读墙上时钟，因此同一源码在硬件上的哈希完全一致，
+// 可用于“重构前后像素/动画等价”的自动比对。
+// ---------------------------------------------------------------------------
+#if TACT_SELFTEST
+int tact_level_selftest(); // 定义在 lib/TactUI/src/tact_api.cpp，仅自检固件提供
+void tact_selftest_state(int *o);
+void tact_selftest_widget(int *o);
+void tact_selftest_toast(int *o);
+void tact_selftest_dialog(int *o);
+namespace tacti { void tact_demo_widgets(int n); void tact_demo_toast(int icon); void tact_demo_dialog(int kind); } // 定义在 src/demo_app.cpp，仅自检固件提供
+namespace {
+struct SelftestEv { int f; TactKey k; bool down; };
+static SelftestEv s_ev[320];
+static int s_nev = 0;
+// 事件表写入保护：脚本扩充超出容量时丢弃而非越界踩坏相邻静态数据。
+static void evPush(int f, TactKey k, bool down)
+{
+  if (s_nev < (int)(sizeof(s_ev) / sizeof(s_ev[0])))
+    s_ev[s_nev++] = {f, k, down};
+}
+// 分段边界：按脚本阶段记录帧号和名字，循环里到边界就输出上一段的哈希。
+// ALL 只覆盖 [0, kAllFrames)，保持冻结不变；之后的帧单独累计为 TAIL。
+// 这样以后扩充脚本或新增功能时，旧 ALL 仍然是可对照的回归门。
+struct SelftestSeg { int f; const char *name; };
+static SelftestSeg s_seg[24];
+static int s_nseg = 0;
+static const int kAllFrames = 1800;
+static uint32_t fnv1a(const uint8_t *p, int n, uint32_t h)
+{
+  for (int i = 0; i < n; i++) { h ^= p[i]; h *= 16777619u; }
+  return h;
+}
+// 新功能脚本：与冻结脚本完全独立（自己的事件表、段名与聚合哈希）。
+// 覆盖 SYSTEM -> DIAGNOSTICS 的层间滑动、嵌套层里开数值面板、再逐层返回。
+// 输出 FSEG/FALL，不进 ALL/TAIL，所以旧基线不受影响。
+static void runFeatureScript()
+{
+  tact_ui_init();
+  s_nev = 0;
+  s_nseg = 0;
+  int t = 20;
+  auto tap = [&](TactKey k) { evPush(t, k, true); evPush(t + 2, k, false); t += 14; };
+  auto wait = [&](int n) { t += n; };
+  auto seg = [&](const char *name) { if (s_nseg < 24) s_seg[s_nseg++] = {t, name}; };
+
+  wait(30);                                                  // BOOT -> HOME
+  seg("F_HOME");
+  tap(TACT_OK); wait(45);                                    // HOME -> ICONS
+  seg("F_ICONS");
+  for (int i = 0; i < 3; i++) { tap(TACT_DOWN); wait(8); }   // DISPLAY -> SYSTEM
+  tap(TACT_OK); wait(60);                                    // 缩放进入 SYSTEM
+  seg("F_SYSTEM");
+  // 面板收起过程中把光标移到开关行：此时选中行由展开卡片绘制，
+  // 卡片必须自己把右侧开关画出来，否则会缺几百毫秒。
+  tap(TACT_OK); wait(24);                                    // MOTION -> 数值面板
+  tap(TACT_BACK); wait(4);                                   // 回列表，expand 还接近 1
+  tap(TACT_DOWN); wait(40);                                  // 立刻移到 AUTO SLEEP（SWITCH）
+  seg("F_SWITCH_ROW");
+  tap(TACT_UP); wait(10);
+  for (int i = 0; i < 5; i++) { tap(TACT_DOWN); wait(8); }   // 走到 DIAGNOSTICS
+  wait(20);
+  seg("F_NEST_PUSH");
+  tap(TACT_OK); wait(10);                                    // 子层从右滑入
+  seg("F_NEST_ROWS");
+  wait(35);
+  tap(TACT_DOWN); wait(25);                                  // SAMPLES
+  tap(TACT_OK); wait(40);                                    // 嵌套层里的数值面板
+  seg("F_PANEL");
+  tap(TACT_UP); wait(10); tap(TACT_DOWN); wait(10);
+  tap(TACT_BACK); wait(40);                                  // 面板 -> 列表
+  seg("F_PANEL_BACK");
+  tap(TACT_BACK); wait(10);                                  // 父层从左滑回
+  seg("F_NEST_POP");
+  wait(40);
+  seg("F_POPPED");
+  tap(TACT_BACK); wait(50);                                  // 列表 -> 图标页
+  seg("F_END");
+  wait(20);
+
+  static uint8_t pbuf[1024];
+  uint32_t fall = 2166136261u, segH = 2166136261u;
+  const float dt = 1.0f / 60.0f;
+  int ei = 0, si = 0;
+  int maxDepth = 0, nestFrames = 0, selSwitchFrames = 0, badSwitchFrames = 0, firstBad = -1;
+  const char *segName = "F_BOOT";
+  const int frames = (s_nev ? s_ev[s_nev - 1].f : 0) + 120;
+  for (int f = 0; f < frames; f++)
+  {
+    while (si < s_nseg && s_seg[si].f <= f)
+    {
+      Serial.printf("FSEG:%s:%08X\r\n", segName, (unsigned int)segH);
+      segName = s_seg[si].name;
+      segH = 2166136261u;
+      si++;
+    }
+    while (ei < s_nev && s_ev[ei].f == f)
+    {
+      if (s_ev[ei].down) tact_key_down(s_ev[ei].k);
+      else tact_key_up(s_ev[ei].k);
+      ei++;
+    }
+    tact_update(dt);
+    tact_draw();
+    {
+      int st[6];
+      tact_selftest_state(st);
+      if (st[0] > maxDepth) maxDepth = st[0];
+      if (st[1] >= 0) nestFrames++;
+      // st[4]=选中的是开关行，st[5]=这一帧确实画了它
+      if (st[4]) { selSwitchFrames++; if (!st[5]) { badSwitchFrames++; if (firstBad < 0) firstBad = f; } }
+    }
+    int contrast = -1;
+    tact_present(pbuf, &contrast);
+    uint32_t h = fnv1a(pbuf, sizeof(pbuf), 2166136261u);
+    h = fnv1a((const uint8_t *)&contrast, sizeof(contrast), h);
+    segH = fnv1a((const uint8_t *)&h, 4, segH);
+    fall = fnv1a((const uint8_t *)&h, 4, fall);
+  }
+  Serial.printf("FSEG:%s:%08X\r\n", segName, (unsigned int)segH);
+  Serial.printf("FALL:%08X\r\n", (unsigned int)fall);
+  // 路径证据：进入过第二层，且层间滑动确实跑了若干帧。
+  const bool nestOk = (maxDepth >= 2) && (nestFrames > 8);
+  Serial.printf("NEST:%s(depth=%d,slideFrames=%d)\r\n", nestOk ? "OK" : "FAIL", maxDepth, nestFrames);
+  Serial.printf("SWITCH:%s(selFrames=%d,missing=%d,first=%d)\r\n",
+                badSwitchFrames == 0 ? "OK" : "FAIL", selSwitchFrames, badSwitchFrames, firstBad);
+}
+
+// 小组件脚本：第三段独立脚本（WSEG/WALL），临时切到 5 屏纯显示小组件，
+// 覆盖逐屏翻页滑动、最后一屏夹住轻推、焦点卡片跨屏飞行、第一屏回主页。
+// 冻结 ALL/TAIL 与特征 FALL 都不受影响；跑完把屏数还原为 1。
+static void runWidgetScript()
+{
+  tacti::tact_demo_widgets(4);
+  tact_ui_init();
+  s_nev = 0;
+  s_nseg = 0;
+  int t = 20;
+  auto tap = [&](TactKey k) { evPush(t, k, true); evPush(t + 2, k, false); t += 14; };
+  auto wait = [&](int n) { t += n; };
+  auto seg = [&](const char *name) { if (s_nseg < 24) s_seg[s_nseg++] = {t, name}; };
+
+  wait(30);                       // BOOT -> HOME
+  seg("W_HOME");
+  tap(TACT_DOWN); wait(50);       // HOME -> 小组件 0（chartPos 整页滑动）
+  seg("W_CHART");
+  tap(TACT_DOWN); wait(10);       // 0 -> 1，屏间滑动开始
+  seg("W_SLIDE12");
+  wait(55);                       // 等弹簧真正落位（.38 响应 + 回弹尾段）
+  seg("W_TEMP");
+  tap(TACT_DOWN); wait(10); seg("W_SLIDE23"); wait(55); seg("W_SPLIT");
+  tap(TACT_DOWN); wait(10); seg("W_SLIDE34"); wait(55); seg("W_WAVE");
+  tap(TACT_DOWN); wait(20);       // 最后一屏 DOWN：夹住 + 边缘轻推
+  seg("W_EDGE");
+  tap(TACT_UP); wait(10); seg("W_BACK43"); wait(55);
+  tap(TACT_UP); wait(10); seg("W_BACK32"); wait(55);
+  tap(TACT_UP); wait(10); seg("W_BACK21"); wait(55);
+  tap(TACT_UP); wait(50);         // 第一屏 UP -> HOME
+  seg("W_HOME2");
+  tap(TACT_DOWN); wait(50);       // 再进小组件 0
+  tap(TACT_OK); wait(40);         // OK 回主页
+  seg("W_OK");
+  wait(20);
+
+  static uint8_t pbuf[1024];
+  uint32_t wall = 2166136261u, segH = 2166136261u;
+  const float dt = 1.0f / 60.0f;
+  int ei = 0, si = 0;
+  int maxWidget = 0, slideFrames = 0;
+  const char *segName = "W_BOOT";
+  const int frames = (s_nev ? s_ev[s_nev - 1].f : 0) + 120;
+  for (int f = 0; f < frames; f++)
+  {
+    while (si < s_nseg && s_seg[si].f <= f)
+    {
+      Serial.printf("WSEG:%s:%08X\r\n", segName, (unsigned int)segH);
+      segName = s_seg[si].name;
+      segH = 2166136261u;
+      si++;
+    }
+    while (ei < s_nev && s_ev[ei].f == f)
+    {
+      if (s_ev[ei].down) tact_key_down(s_ev[ei].k);
+      else tact_key_up(s_ev[ei].k);
+      ei++;
+    }
+    tact_update(dt);
+    tact_draw();
+    {
+      int st[3];
+      tact_selftest_widget(st);
+      if (st[0] > maxWidget) maxWidget = st[0];
+      if (st[1]) slideFrames++;
+    }
+    int contrast = -1;
+    tact_present(pbuf, &contrast);
+    uint32_t h = fnv1a(pbuf, sizeof(pbuf), 2166136261u);
+    h = fnv1a((const uint8_t *)&contrast, sizeof(contrast), h);
+    segH = fnv1a((const uint8_t *)&h, 4, segH);
+    wall = fnv1a((const uint8_t *)&h, 4, wall);
+  }
+  Serial.printf("WSEG:%s:%08X\r\n", segName, (unsigned int)segH);
+  Serial.printf("WALL:%08X\r\n", (unsigned int)wall);
+  // 路径证据：真的翻到过第 3 屏，且屏间滑动跑了若干帧。
+  const bool ok = (maxWidget >= 3) && (slideFrames > 8);
+  Serial.printf("WIDGET:%s(maxPage=%d,slideFrames=%d)\r\n", ok ? "OK" : "FAIL", maxWidget, slideFrames);
+  tacti::tact_demo_widgets(1);
+}
+
+// toast 图标脚本：第四段独立脚本（TSEG/TALL），覆盖四种图标动画
+// （对勾/叉/警告/烟花）的笔划中段与落位，以及外部通知路径。
+// 冻结 ALL/TAIL 与 F/W 段都不受影响。
+static void runToastIconScript()
+{
+  tact_ui_init();
+  s_nev = 0;
+  s_nseg = 0;
+  int t = 20;
+  auto wait = [&](int n) { t += n; };
+  auto seg = [&](const char *name) { if (s_nseg < 24) s_seg[s_nseg++] = {t, name}; };
+  // 图标事件表：与按键事件表独立，到帧直接调 say/tact_notify。
+  struct IconEv { int f, icon; bool ext; };
+  IconEv iev[8];
+  int niev = 0;
+  auto fire = [&](int icon, bool ext) { if (niev < 8) iev[niev++] = {t, icon, ext}; };
+
+  wait(30); // BOOT -> HOME
+  seg("T_HOME");
+  static const char *midName[4] = {"T_CHECK_M", "T_CROSS_M", "T_WARN_M", "T_PARTY_M"};
+  static const char *setName[4] = {"T_CHECK_S", "T_CROSS_S", "T_WARN_S", "T_PARTY_S"};
+  for (int i = 0; i < 4; i++)
+  {
+    fire(i + 1, false);
+    wait(25); seg(midName[i]); // 笔划中段：卡片已成形、图标正在划
+    wait(30); seg(setName[i]); // 落位：笔划完成、仍在读秒（72 帧）内
+    wait(75);                  // 等读秒结束 + 关闭动画收完，下一条才冷起弹
+  }
+  fire(2, true);               // 外部通知路径：叉，从中点小卡片展开
+  wait(25); seg("T_EXT");
+  wait(90);
+  seg("T_DONE");
+  wait(20);
+
+  static uint8_t pbuf[1024];
+  uint32_t tall = 2166136261u, segH = 2166136261u;
+  const float dt = 1.0f / 60.0f;
+  int ii = 0, si = 0;
+  int seenIcons = 0, tickFrames = 0;
+  const char *segName = "T_BOOT";
+  const int frames = t + 30;
+  for (int f = 0; f < frames; f++)
+  {
+    while (si < s_nseg && s_seg[si].f <= f)
+    {
+      Serial.printf("TSEG:%s:%08X\r\n", segName, (unsigned int)segH);
+      segName = s_seg[si].name;
+      segH = 2166136261u;
+      si++;
+    }
+    while (ii < niev && iev[ii].f == f)
+    {
+      if (iev[ii].ext) tact_notify("EXT CROSS", iev[ii].icon);
+      else tacti::tact_demo_toast(iev[ii].icon);
+      ii++;
+    }
+    tact_update(dt);
+    tact_draw();
+    {
+      int st[3];
+      tact_selftest_toast(st);
+      if (st[2]) seenIcons |= 1 << st[0];
+      if (st[1] > 50) tickFrames++;
+    }
+    int contrast = -1;
+    tact_present(pbuf, &contrast);
+    uint32_t h = fnv1a(pbuf, sizeof(pbuf), 2166136261u);
+    h = fnv1a((const uint8_t *)&contrast, sizeof(contrast), h);
+    segH = fnv1a((const uint8_t *)&h, 4, segH);
+    tall = fnv1a((const uint8_t *)&h, 4, tall);
+  }
+  Serial.printf("TSEG:%s:%08X\r\n", segName, (unsigned int)segH);
+  Serial.printf("TALL:%08X\r\n", (unsigned int)tall);
+  // 路径证据：四种图标都真的显示过，且笔划动画跑了足够帧数。
+  const bool ok = (seenIcons & 0x1E) == 0x1E && tickFrames > 20;
+  Serial.printf("TOAST:%s(icons=0x%02X,tickFrames=%d)\r\n", ok ? "OK" : "FAIL", seenIcons, tickFrames);
+}
+
+// 对话框变体脚本：第五段独立脚本（DSEG/DALL），经 tact_demo_dialog 逐个打开
+// 完成/询问/警告/错误四种对话框，覆盖卡片展开、变体图标笔划与 OK 关闭。
+// 冻结 ALL/TAIL 与 F/W/T 段都不受影响。
+static void runDialogScript()
+{
+  tact_ui_init();
+  s_nev = 0;
+  s_nseg = 0;
+  int t = 10;
+  auto wait = [&](int n) { t += n; };
+  auto seg = [&](const char *name) { if (s_nseg < 24) s_seg[s_nseg++] = {t, name}; };
+  static const char *midName[4] = {"D_DONE_M", "D_ASK_M", "D_WARN_M", "D_ERR_M"};
+  static const char *setName[4] = {"D_DONE_S", "D_ASK_S", "D_WARN_S", "D_ERR_S"};
+  struct DlgOpen { int f, kind; };
+  DlgOpen dov[4];
+  for (int i = 0; i < 4; i++)
+  {
+    dov[i] = {t, i};
+    wait(25); seg(midName[i]); // 笔划中段：卡片已展开、图标正在划
+    wait(35); seg(setName[i]); // 落位：图标笔划完成、对话框完全展开
+    evPush(t + 2, TACT_OK, true);
+    evPush(t + 4, TACT_OK, false); // 右栏/单键 OK 关闭（choice=0 → 演示回调无事）
+    wait(20);
+  }
+  wait(10);
+
+  static uint8_t pbuf[1024];
+  uint32_t dall = 2166136261u, segH = 2166136261u;
+  const float dt = 1.0f / 60.0f;
+  int di = 0, si = 0, ei = 0;
+  int seen = 0, strokeFrames = 0;
+  const char *segName = "D_BOOT";
+  const int frames = t + 20;
+  for (int f = 0; f < frames; f++)
+  {
+    while (si < s_nseg && s_seg[si].f <= f)
+    {
+      Serial.printf("DSEG:%s:%08X\r\n", segName, (unsigned int)segH);
+      segName = s_seg[si].name;
+      segH = 2166136261u;
+      si++;
+    }
+    while (ei < s_nev && s_ev[ei].f == f)
+    {
+      if (s_ev[ei].down) tact_key_down(s_ev[ei].k);
+      else tact_key_up(s_ev[ei].k);
+      ei++;
+    }
+    while (di < 4 && dov[di].f == f)
+    {
+      tact_ui_init(); // 每个变体独立冷启动，互不携带上次的收尾状态
+      tacti::tact_demo_dialog(dov[di].kind);
+      di++;
+    }
+    tact_update(dt);
+    tact_draw();
+    {
+      int st[3];
+      tact_selftest_dialog(st);
+      if (st[1])
+        seen |= 1 << st[2];
+      if (st[0] > 500)
+        strokeFrames++;
+    }
+    int contrast = -1;
+    tact_present(pbuf, &contrast);
+    uint32_t h = fnv1a(pbuf, sizeof(pbuf), 2166136261u);
+    h = fnv1a((const uint8_t *)&contrast, sizeof(contrast), h);
+    segH = fnv1a((const uint8_t *)&h, 4, segH);
+    dall = fnv1a((const uint8_t *)&h, 4, dall);
+  }
+  Serial.printf("DSEG:%s:%08X\r\n", segName, (unsigned int)segH);
+  Serial.printf("DALL:%08X\r\n", (unsigned int)dall);
+  // 路径证据：四种变体都真的显示过，且图标笔划完成了足够帧数。
+  const bool ok = (seen & 0xF) == 0xF && strokeFrames > 40;
+  Serial.printf("DIALOG:%s(kinds=0x%X,strokeFrames=%d)\r\n", ok ? "OK" : "FAIL", seen, strokeFrames);
+}
+
+static void runSelftest()
+{
+  int t = 40;
+  auto tap = [&](TactKey k) { evPush(t, k, true); evPush(t + 2, k, false); t += 14; };
+  auto hold = [&](TactKey k, int dur) { evPush(t, k, true); evPush(t + dur, k, false); t += dur + 14; };
+  auto wait = [&](int n) { t += n; };
+  // 只在脚本里打标记，不影响事件时间线；t=0..39 归入隐式的 BOOT 段。
+  auto seg = [&](const char *name) { if (s_nseg < 24) s_seg[s_nseg++] = {t, name}; };
+
+  seg("HOME");
+  tap(TACT_OK); wait(40);                 // HOME -> ICONS
+  seg("ICONS");
+  tap(TACT_DOWN); wait(6); tap(TACT_DOWN); wait(6); tap(TACT_OK); wait(70); // WIRELESS toast
+  seg("TOAST");
+  tap(TACT_BACK); wait(20); tap(TACT_OK); wait(6);                          // 回主页再进(菜单归零)
+  seg("PAGING");
+  for (int i = 0; i < 4; i++) { tap(TACT_DOWN); wait(4); }                  // 翻到第二屏
+  wait(30); tap(TACT_BACK); wait(16); tap(TACT_OK); wait(40);               // 返回再进菜单
+  tap(TACT_OK); wait(60);                                                   // -> LIST (缩放转场)
+  seg("LIST");
+  tap(TACT_OK); wait(30); tap(TACT_UP); wait(6); tap(TACT_DOWN); wait(6); tap(TACT_OK); wait(14); // 数值面板
+  seg("PANEL");
+  tap(TACT_DOWN); wait(6); tap(TACT_OK); wait(60);                          // INVERT toast
+  tap(TACT_BACK); wait(12); tap(TACT_BACK); wait(12); tap(TACT_OK); wait(6);
+  seg("LIST2");
+  tap(TACT_DOWN); wait(6); tap(TACT_OK); wait(50);                          // SOUND -> LIST -> PANEL
+  tap(TACT_OK); wait(8); tap(TACT_OK); wait(8); tap(TACT_BACK); wait(8); tap(TACT_BACK); wait(8);
+  tap(TACT_DOWN); wait(4); tap(TACT_DOWN); wait(4); tap(TACT_OK); wait(50); // SYSTEM -> LIST
+  seg("SYSTEM");
+  for (int i = 0; i < 4; i++) { tap(TACT_DOWN); wait(4); }                  // 走到 ERASE
+  tap(TACT_OK); wait(40); tap(TACT_DOWN); wait(6); tap(TACT_OK); wait(60);  // 对话框 + ERASED toast
+  seg("DIALOG");
+  tap(TACT_BACK); wait(8); for (int i = 0; i < 3; i++) { tap(TACT_DOWN); wait(4); }
+  seg("ABOUT");
+  tap(TACT_OK); wait(60); tap(TACT_DOWN); wait(6); tap(TACT_OK); wait(50);  // ABOUT toast -> POWER -> SLEEP
+  seg("SLEEP");
+  tap(TACT_OK); wait(40); tap(TACT_DOWN); wait(40); tap(TACT_DOWN); wait(10); // 唤醒 -> CHART -> HOME
+  seg("CHART");
+  tap(TACT_OK); wait(6); for (int i = 0; i < 5; i++) { tap(TACT_DOWN); wait(4); }
+  tap(TACT_OK); wait(50); tap(TACT_OK); wait(30); tap(TACT_OK); wait(14);
+  seg("SYNC");                                                              // 以下这段原来超出 1800 帧，从未执行
+  tap(TACT_DOWN); wait(6); tap(TACT_OK); wait(130);                          // SYNC loading -> toast
+  tap(TACT_BACK); wait(10); tap(TACT_BACK); wait(10);
+  for (int i = 0; i < 5; i++) { tap(TACT_UP); wait(4); }
+  tap(TACT_OK); wait(50); for (int i = 0; i < 2; i++) { tap(TACT_DOWN); wait(4); }
+  seg("MODE");
+  tap(TACT_OK); wait(30); tap(TACT_DOWN); wait(6); tap(TACT_OK); wait(20);   // MODE 选项面板
+  hold(TACT_OK, 60); wait(40);                                               // 长按 RESET 之类覆盖
+  wait(60);
+
+  tact_ui_init();
+  static uint8_t packed[1024];
+  uint32_t all = 2166136261u;
+  uint32_t tail = 2166136261u;
+  const float dt = 1.0f / 60.0f;
+  int ei = 0, si = 0;
+  uint32_t segH = 2166136261u;
+  const char *segName = "BOOT";
+  // 覆盖到脚本最后一个事件之后，避免后半段脚本永远不执行。
+  int frames = kAllFrames;
+  if (s_nev > 0 && s_ev[s_nev - 1].f + 180 > frames)
+    frames = s_ev[s_nev - 1].f + 180;
+  for (int f = 0; f < frames; f++)
+  {
+    while (si < s_nseg && s_seg[si].f <= f)
+    {
+      Serial.printf("SEG:%s:%08X\r\n", segName, (unsigned int)segH);
+      segName = s_seg[si].name;
+      segH = 2166136261u;
+      si++;
+    }
+    while (ei < s_nev && s_ev[ei].f == f)
+    {
+      if (s_ev[ei].down) tact_key_down(s_ev[ei].k);
+      else tact_key_up(s_ev[ei].k);
+      ei++;
+    }
+    tact_update(dt);
+    tact_draw();
+    int contrast = -1;
+    tact_present(packed, &contrast);
+    uint32_t h = fnv1a(packed, sizeof(packed), 2166136261u);
+    h = fnv1a((const uint8_t *)&contrast, sizeof(contrast), h);
+    segH = fnv1a((const uint8_t *)&h, 4, segH);
+    if ((f % 6) == 0)
+      Serial.printf("F%04d:%08X\r\n", f, (unsigned int)h);
+    // ALL 只覆盖前 1800 帧，和旧基线逐位可比；之后的新覆盖单独累计。
+    if (f < kAllFrames)
+      all = fnv1a((const uint8_t *)&h, 4, all);
+    else
+      tail = fnv1a((const uint8_t *)&h, 4, tail);
+  }
+  Serial.printf("SEG:%s:%08X\r\n", segName, (unsigned int)segH);
+  Serial.printf("ALL:%08X\r\n", (unsigned int)all);
+  Serial.printf("TAIL:%08X\r\n", (unsigned int)tail);
+  const int lv = tact_level_selftest();
+  Serial.printf("LEVELS:%s(%d)\r\n", lv == 0 ? "OK" : "FAIL", lv);
+  runFeatureScript();
+  runWidgetScript();
+  runToastIconScript();
+  runDialogScript();
+  for (;;) vTaskDelay(1);
+}
+} // namespace
+#endif
+
+void setup()
+{
+  Serial.begin(115200);
+  Serial.println("\r\n[TactUI] setup start");
+#if TACT_SELFTEST
+  runSelftest();
+  return;
+#endif
+
+  tact_port_begin();
+  tact_ui_init();
+  Serial.println("[TactUI] ready");
+}
+
+void loop()
+{
+  tact_port_tick();
+}

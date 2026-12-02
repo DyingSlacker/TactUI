@@ -1,0 +1,8 @@
+{
+  "name": "TactUI",
+  "version": "1.0.0",
+  "description": "硬件无关的 128x64 单色 OLED UI 内核：弹簧动画、卡片/toast、菜单导航栈、面板/缩放转场，外部 dt 驱动、全静态分配、确定性渲染。内容经 TactApp 接缝由应用侧提供。",
+  "keywords": "ui, oled, ssd1306, monochrome, animation, menu",
+  "frameworks": "*",
+  "platforms": "*"
+}

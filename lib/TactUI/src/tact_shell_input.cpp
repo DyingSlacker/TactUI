@@ -1,0 +1,468 @@
+//
+// 按键语义：按下/松开沿、吞键路径、导航 step/confirm/goBack、睡眠/唤醒。
+//
+
+#include "tact_internal.h"
+
+namespace tacti {
+
+void sleepNow()
+{
+  screen = SC_SLEEP;
+  clockT = 0;
+  holding = false;
+  charge = 0;
+  toastLeft = 0;
+  loading = 0;
+  errLook = false; // 错误提示样式随消息走，睡眠时一并清除
+  chartFromMenu = false;
+  g_widget = g_widgetFrom = 0;
+  widgetFlying = false;
+  expand.x = expand.v = 0;
+  g_lastZoomT = 0;
+  Spring *q[] = {&toast, &toastMix, &dlg, &ld, &chartPos, &widgetPos, &zoom};
+  for (int i = 0; i < 7; i++)
+    q[i]->x = q[i]->v = q[i]->t = 0;
+}
+static void wake()
+{
+  screen = SC_BOOT;
+  clockT = 0;
+  idle = 0;
+}
+
+// 图标页的缩放卡片还没落位时，它的落点就是当前 pick 的图标框。此时若
+// UP/DOWN 改了 pick，落点会在同一帧里跳到另一个图标框（同页 32px，跨页
+// 96px），menu/pageA 还会跟着滑到另一屏把整段返回动画盖掉——这就是
+// “返回动画时快速按上下键就跳帧 / 第四个图标上返回动画被盖掉”的根因。
+// 转场期间冻结图标页导航；OK/BACK 不冻结，快速连按 BACK 的半路交接照旧。
+// 门限与 draw() 判定“缩放已结束、改画静态图标页”的条件逐字一致。
+static bool iconsZoomBusy()
+{
+  return screen == SC_ICONS && (fabsf(zoom.x) >= .012f || fabsf(zoom.v) >= .25f);
+}
+
+// 小组件屏间翻页：归一化滑动弹簧（与 chartPos 同款手感），g_widgetFrom 记下
+// 滑出的那一屏。焦点锚点随 g_widget 切到新屏，卡片四边弹簧自己飞过去。
+static void startWidgetSlide(int to)
+{
+  g_widgetFrom = g_widget;
+  g_widget = to;
+  widgetPos.x = 0;
+  widgetPos.v = 0;
+  widgetPos.t = 1;
+  widgetFlying = true;
+}
+
+void step(int dir)
+{
+  if (iconsZoomBusy())
+    return;
+  if (screen == SC_ICONS)
+  {
+    const int n = pick + dir;
+    if (n < 0 || n >= 8)
+    {
+      (dir > 0 ? card.lo : card.hi).v += dir * 130.f;
+      return;
+    }
+    const bool flip = (n >> 2) != (pick >> 2);
+    pick = n;
+    since = 0;
+    hop.v += 45;
+    if (!flip)
+      (dir > 0 ? card.hi : card.lo).v += dir * 60.f;
+  }
+  else if (screen == SC_LIST)
+  {
+    if (holding)
+      return;
+    const int n = lvl().sel + dir;
+    if (n < 0 || n >= lvl().count)
+    {
+      (dir > 0 ? card.tp : card.bt).v += dir * 130.f;
+      return;
+    }
+    lvl().sel = n;
+    // 若面板正收起中（expand.t 已为 0，弹簧还在回落），不要硬清零：
+    // 让弹簧继续平滑收起，和 zoom 转场一样只改目标、不打断当前轨迹。
+    scrollLeft = .8f;
+    (dir > 0 ? card.bt : card.tp).v += dir * 60.f;
+  }
+  else if (screen == SC_TIME)
+  {
+    Item *it = cur();
+    const int m = seg ? 60 : 24;
+    it->time[seg] = (it->time[seg] - dir + m) % m;
+    // 反馈落在卡片内的数字上（数字轻弹），不再抖动外框四边。
+    timeDigit.v += dir * 34.f;
+  }
+  else if (screen == SC_CHART)
+  {
+    if (chartFromMenu)
+    {
+      // 菜单缩放进入的曲线页：保持原语义（UP 回图标页，DOWN 轻推）。
+      if (dir < 0)
+        screen = SC_ICONS;
+      else
+        nudge.v += 80;
+    }
+    else if (widgetFlying)
+      return; // 屏间滑动中冻结上下导航（与 iconsZoomBusy 同款）
+    else if (dir > 0)
+    {
+      if (g_widget + 1 < TACT_APP.widgetCount())
+        startWidgetSlide(g_widget + 1);
+      else
+        nudge.v += 80; // 最后一屏：夹住 + 边缘轻推
+    }
+    else if (g_widget > 0)
+      startWidgetSlide(g_widget - 1);
+    else
+      screen = SC_HOME; // 第一屏 UP 回主页（chartPos 滑回）
+  }
+  else if (screen == SC_HOME && dir > 0)
+  {
+    screen = SC_CHART;
+    chartFromMenu = false;
+    // chartPos.t 由 screen 自动置 1，弹簧从当前值上滑；快速退出再进入时
+    // 不再把 x/v 硬清零，避免页面从半途跳回底部重新滑入的顿挫。
+  }
+  else if (screen == SC_DIALOG)
+  {
+    const int maxc = cur()->btnCancel ? 1 : 0; // 单键对话框只有一个焦点
+    const int n = choice + dir;
+    if (n < 0 || n > maxc)
+    {
+      (dir > 0 ? card.lo : card.hi).v += dir * 130.f;
+      return;
+    }
+    choice = n;
+  }
+  else if (screen == SC_PANEL && cur()->kind == K_OPTS)
+  {
+    Item *it = cur();
+    const int n = it->i + dir;
+    if (n < 0 || n >= it->optc)
+    {
+      wheel.v += dir * 5;
+      return;
+    }
+    it->i = n;
+  }
+  else if (screen == SC_PANEL)
+  {
+    Item *it = cur();
+    const int n = clampi(it->v - dir * 5, 0, 100);
+    if (n == it->v)
+    {
+      nudge.v += -dir * 90;
+      return;
+    }
+    setDigits(n, n > it->v ? 1 : -1);
+    grip.v += 22;
+    it->v = n;
+  }
+  else if (screen == SC_HOME)
+    nudge.v += dir * 80;
+}
+
+static void confirm()
+{
+  Item *it = cur();
+  if (screen == SC_HOME)
+  {
+    screen = SC_ICONS;
+    pick = 0;
+    since = 0;
+    // 从第二屏返回主页再进菜单时，menu 弹簧还停在上一屏目标 1，
+    // 第二屏图标会以“已在中央”的状态出现。进入菜单时直接归零，
+    // 让第一屏从右侧正常滑入。
+    menu.x = menu.v = menu.t = 0;
+    pageA.x = pageA.v = pageA.t = 0;
+  }
+  else if (screen == SC_ICONS)
+  {
+    Item *c = g_root[pick];
+    if (c->kind == K_GROUP)
+    {
+      g_depth = 0; // 从图标页进入时一定是第一层（防止状态残留）
+      pushLevel(c->sub, c->subCount);
+      expand.x = expand.v = 0;
+      screen = SC_LIST;
+      zoomPage = 0;
+      snapFocus = true;
+    }
+    else if (c->kind == K_CHART)
+    {
+      screen = SC_CHART;
+      chartFromMenu = true;
+      zoomPage = 1;
+      g_widget = 0; // 菜单 CHART 图标固定落在第 0 屏（温度曲线）
+    }
+    else if (c->kind == K_INFO)
+      say(c->info ? c->info : c->n, c->icon);
+    else if (c->kind == K_OFF)
+      sleepNow();
+    else
+    {
+      c->on = !c->on;
+      since = 0;
+      hop.v += 60;
+      say(msg2(c->n, c->on ? " ON" : " OFF"));
+    }
+  }
+  else if (screen == SC_PANEL)
+    screen = SC_LIST;
+  else if (screen == SC_CHART)
+    screen = chartFromMenu ? SC_ICONS : SC_HOME;
+  else if (screen == SC_TIME)
+  {
+    if (seg == 0)
+      seg = 1;
+    else
+      screen = SC_LIST;
+  }
+  else if (screen == SC_DIALOG)
+  {
+    const Item *it = cur();
+    const int c = choice;
+    screen = SC_LIST;
+    if (TACT_APP.dlgResult)
+      TACT_APP.dlgResult(it, c);
+  }
+  else if (screen == SC_LIST)
+  {
+    if (it->kind == K_GROUP)
+    {
+      // 列表里的分组：进入下一层，父层的 sel/cam 留在栈里。
+      // 新层从右侧滑入、父层向左滑出；卡片不做 snap，直接让四边弹簧从
+      // 当前这行飞到新列表的第一项——和普通光标移动、浮窗形变是同一套手感。
+      if (pushLevel(it->sub, it->subCount))
+        startNest(1, g_depth - 1);
+      return;
+    }
+    if (it->kind == K_OPTS)
+    {
+      screen = SC_PANEL;
+      wheel.x = wheel.t = (float)it->i;
+      wheel.v = 0;
+      return;
+    }
+    if (it->kind == K_DIALOG)
+    {
+      dlgFrom = focusRect();
+      dlgItem = it; // 记下对话框项：关闭动画期间 cur() 已回落，内容仍按它绘制
+      dlgTick.x = dlgTick.v = 0; // 每次打开都从零起划，不带上一次的收尾残量
+      screen = SC_DIALOG;
+      choice = 0;
+      return;
+    }
+    if (it->kind == K_TIME)
+    {
+      screen = SC_TIME;
+      seg = 0;
+      segX.x = segX.t = (float)SEG[0];
+      segX.v = 0;
+      return;
+    }
+    if (it->kind == K_SYNC)
+    {
+      loading = 1.8f;
+      spin = 0;
+      return;
+    }
+    if (it->kind == K_INFO)
+    {
+      say(it->info ? it->info : it->n, it->icon);
+      return;
+    }
+    if (it->kind == K_NUM)
+    {
+      screen = SC_PANEL;
+      bar.x = 0;
+      bar.v = 0;
+      setDigits(it->v, 0);
+    }
+    else if (it->kind == K_SWITCH)
+    {
+      it->on = !it->on;
+      say(msg2(it->n, it->on ? " ON" : " OFF"));
+    }
+  }
+}
+
+static void goBack()
+{
+  // 曲线页的上级取决于“从主页进”还是“从菜单进”，保留特判。
+  if (screen == SC_CHART)
+  {
+    screen = chartFromMenu ? SC_ICONS : SC_HOME;
+    return;
+  }
+  // TIME 的第一段返回只退出“调分钟”，仍停在时间页。
+  if (screen == SC_TIME && seg)
+  {
+    seg = 0;
+    return;
+  }
+  // 列表页：还有父层就弹一层，光标滑回父行；回到栈底则走原来的缩放回退。
+  // 注意这里**不 pop 最后一层**：和原单层模型一致，图标页仍能读到最后一层
+  // 的数据（滚动条淡出、bar/wheel 弹簧收尾都依赖它）；下次从图标页进入
+  // 列表时 confirm() 会把深度重置为 0 再 push。
+  if (screen == SC_LIST)
+  {
+    if (g_depth > 1)
+    {
+      popLevel();
+      // 同样不 snap：卡片从子层那行弹回父层这一行，父层列表从左滑回。
+      startNest(-1, g_depth + 1);
+      return;
+    }
+    const PageDesc &pg = PAGES[SC_LIST];
+    if (pg.onLeave)
+      pg.onLeave();
+    screen = pg.parent;
+    return;
+  }
+  const PageDesc &pg = PAGES[screen];
+  // 图标页 → 主页：如果“子页面 → 图标页”的缩放还没静止，就把半路这张卡片
+  // 交给四边弹簧——先用当前缩放卡片的外框作为起点（不写 v，速度从 0 起步），
+  // 目标由 updateFocusTarget 按 anchorHome 那根横线来。于是卡片从半路那个形状
+  // 直接开始变形成主页面的线，不再把缩放跑完、也不再画缩放里那枚图标。
+  if (screen == SC_ICONS && zoom.t == 0.f &&
+      (fabsf(zoom.x) > .002f || fabsf(zoom.v) > .02f))
+  {
+    const float p = clampf(zoom.x, -.14f, 1.f);
+    const int tx = 2 + (pick % 4) * 32;
+    const int X = JR(lerpf((float)tx, -2.f, p)), Y = JR(lerpf(15.f, -2.f, p));
+    const int X2 = JR(lerpf((float)tx + 28.f, 130.f, p)), Y2 = JR(lerpf(41.f, 66.f, p));
+    card.lo.x = (float)X;
+    card.hi.x = (float)X2;
+    card.tp.x = (float)Y;
+    card.bt.x = (float)Y2;
+    card.lo.v = card.hi.v = card.tp.v = card.bt.v = 0.f;
+    g_hasLastTarget = false; // lead 从新目标重新算，别沿用缩放前的位移
+    zoom.x = zoom.v = 0.f;   // 缩放卡片已交出去，半路不再画它
+  }
+  if (pg.onLeave)
+    pg.onLeave();
+  if (pg.parent != SC_COUNT)
+    screen = pg.parent;
+  else
+    nudge.v -= 80; // HOME：没有上一级，用边缘轻推代替
+}
+
+// 吞键分支（sleep/boot/error/loading/toast 模态）共用的按键状态设置；
+// 各分支自己的副作用（wake / press / loading）留在调用点，执行顺序不变。
+static void swallowKey(KeyState &d, bool dismiss)
+{
+  d.active = true;
+  d.t = 0;
+  d.next = 0;
+  d.used = true;
+  d.dismiss = dismiss;
+}
+
+} // namespace tacti
+
+using namespace tacti;
+
+void tact_key_down(TactKey k)
+{
+  if ((int)k < 0 || (int)k > 3)
+    return;
+  KeyState &d = g_keys[k];
+  if (d.active)
+    return;
+  idle = 0;
+  if (screen == SC_SLEEP)
+  {
+    swallowKey(d, false);
+    wake();
+    return;
+  }
+  if (screen == SC_BOOT)
+  {
+    swallowKey(d, false);
+    return;
+  }
+  if (errLook)
+  {
+    press.t = 1;
+    swallowKey(d, true);
+    return;
+  }
+  if (loading > 0.f)
+  {
+    swallowKey(d, false);
+    if (k == TACT_BACK)
+      loading = 0;
+    else
+      shake.v = 140; // 加载框不可点击：其它键只做左右轻摇反馈，不触发任何操作
+    return;
+  }
+  // toast 模态：背景按键一律吞掉。OK/BACK 在松开沿把 toastLeft 清零，
+  // 由 toast 弹簧自然回落完成关闭动画（中途打断也能平滑反向）。
+  // 进入动画结束后才按下才给卡片按压反馈（press.t=1 → SINK），
+  // 该位移只落在浮窗卡片上，背景已在 draw() 里隔离。
+  if (toastBlocking())
+  {
+    swallowKey(d, k == TACT_OK || k == TACT_BACK);
+    if (d.dismiss && toastSettled())
+      press.t = 1;
+    return;
+  }
+  d.active = true;
+  d.t = 0;
+  d.next = .4f;
+  d.used = false;
+  d.dismiss = false;
+  if (k == TACT_UP)
+    step(-1);
+  if (k == TACT_DOWN)
+    step(1);
+  if (k == TACT_OK)
+  {
+    press.t = 1;
+    if (screen == SC_LIST && cur()->kind == K_HOLD)
+      holding = true;
+  }
+  if (k == TACT_BACK)
+  {
+    press.t = 1;
+    holding = false;
+  }
+}
+
+void tact_key_up(TactKey k)
+{
+  if ((int)k < 0 || (int)k > 3)
+    return;
+  KeyState &d = g_keys[k];
+  if (!d.active)
+    return;
+  d.active = false;
+  if (d.dismiss)
+  {
+    press.t = 0;
+    errLook = false;
+    toastLeft = 0;
+    return;
+  }
+  // 先清理按键视觉/长按状态，再判断是否吞掉：避免 press 弹簧卡在按下态。
+  if (k == TACT_OK || k == TACT_BACK)
+    press.t = 0;
+  const bool wasHolding = (k == TACT_OK && holding);
+  if (k == TACT_OK)
+    holding = false;
+  // 按键在 toast 出现前就已按下、在 toast 期间才松开：吞掉，不触发背景操作。
+  if (toastBlocking())
+    return;
+  if (d.used || wasHolding)
+    return;
+  if (k == TACT_OK && !(screen == SC_LIST && cur()->kind == K_HOLD))
+    confirm();
+  if (k == TACT_BACK)
+    goBack();
+}

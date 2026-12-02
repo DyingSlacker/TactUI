@@ -1,0 +1,318 @@
+//
+// update 相位：原来 tact_update 一个函数 300 行，把提示队列、按键、焦点目标、
+// 页面目标、采样、反馈和积分混在一起。这里按执行顺序拆成命名相位，函数体是
+// 原语句的逐字搬移，调用顺序与原来完全一致，所以逐帧输出不变（自检哈希可验证）。
+//
+
+#include "tact_internal.h"
+
+namespace tacti {
+
+// 相位 1：提示读秒、队列消费、卡片宽度缓动。
+static void updateToastTimers(float dt)
+{
+  // 先推进读秒再判断是否切换：否则“读完”那一帧 toast.t 会先被置 0、
+  // 下一帧 popToast 又把它拉回 1，弹簧目标出现一帧毛刺。
+  if (toastLeft > 0.f)
+    toastLeft -= dt;
+  if (scrollLeft > 0.f)
+    scrollLeft -= dt;
+
+  // toast 队列：当前条读完（toastLeft 归零）后，若有下一条则平滑换文字；
+  // 否则让 toast.t 归零，弹簧自然关闭。SC_SLEEP/BOOT 期间不消费队列。
+  bool queued = false;
+  tact_crit_enter();
+  queued = g_tqN > 0;
+  tact_crit_exit();
+  if (toastLeft <= 0.f && queued && screen != SC_SLEEP && screen != SC_BOOT && !errLook &&
+      dlg.t == 0.f && ld.t == 0.f && loading <= 0.f)
+    popToast(false);
+  // toast 卡片宽度的直接缓动（不用弹簧），让连续提示的字符宽度平滑过渡。
+  const float twTarget = toastWidth(toastText, toastIcon);
+  g_toastW += (twTarget - g_toastW) * clamp01(dt * 12.f);
+}
+
+// 相位 2：按键连发、启动转场、自动睡眠、长按充能。
+static void updateInput(float dt)
+{
+  for (int k = 0; k < 4; k++)
+  {
+    KeyState &d = g_keys[k];
+    if (!d.active)
+      continue;
+    d.t += dt;
+    if (d.used)
+      continue;
+    idle = 0;
+    // 按键在 toast 出现前已按住时，连发与长按睡眠都要暂停，不能穿透到背景。
+    if (toastBlocking())
+      continue;
+    if ((k == TACT_UP || k == TACT_DOWN) && d.t >= d.next)
+    {
+      step(k == TACT_UP ? -1 : 1);
+      d.next += d.t > 1.2f ? .05f : .11f;
+    }
+    if (k == TACT_BACK && screen == SC_HOME && d.t > .7f)
+    {
+      d.used = true;
+      press.t = 0;
+      sleepNow();
+    }
+  }
+  if (screen == SC_BOOT && clockT > .55f)
+    screen = SC_HOME;
+  if (screen != SC_SLEEP && screen != SC_BOOT && idle > 40.f && TACT_APP.autoSleep())
+    sleepNow(); // AUTO SLEEP
+  if (holding)
+  {
+    charge = min(1.f, charge + dt / .9f);
+    if (charge >= 1.f)
+    {
+      holding = false;
+      charge = 0.f;
+      if (g_keys[TACT_OK].active)
+        g_keys[TACT_OK].used = true;
+      resetAll();
+      press.t = 0;
+      press.v -= 8;
+      say("RESET DONE", true);
+    }
+  }
+  else
+    charge = max(0.f, charge - dt / .9f);
+}
+
+// 相位 3：列表滚动跟随 + 光标四边目标（浮窗时覆盖为卡片矩形）。
+static void updateFocusTarget(Item *it, bool plain)
+{
+  if (screen == SC_LIST)
+  {
+    const float top = lvl().sel * 16.f;
+    if (top < lvl().cam.t)
+      lvl().cam.t = top;
+    if (top + 16.f > lvl().cam.t + 64.f)
+      lvl().cam.t = top - 48.f;
+  }
+  const PageDesc &pg = PAGES[screen];
+  R target = pg.anchor(it);
+  float resp = pg.resp;
+  if (expand.x > .05f)
+    resp = SLOW;
+
+  // demo 的做法：浮窗卡片就是光标框本身。弹出时把光标四边的目标设成卡片矩形，
+  // 关闭时目标回到原光标，四边弹簧自然带回与对话框一致的回弹，且不会有第二张卡。
+  // toast 和 SYNC 加载框共用这条通道，只是形态尺寸不同。
+  if (toastLeft > 0.f)
+  {
+    // 目标矩形必须落在绘制端真正使用的整数像素上。原来直接用 64-tw/2、
+    // 32-th/2：宽高奇数时会停在 x.5 上，弹簧收尾的亚像素残差一越过 .5，
+    // 描边就在相邻两个像素间回跳一次（进/出各一次）。这里先取整再作为
+    // 目标，静止时的渲染结果完全不变，只是把取整提前到了目标上。
+    const int twi = JR(g_toastW), thi = JR(cardH());
+    const int txi = JR(64.f - g_toastW / 2.f), tyi = JR(32.f - cardH() / 2.f);
+    target = makeR((float)txi, (float)tyi, (float)twi, (float)thi);
+    resp = .32f; // 与对话框/页面切换同速
+  }
+  else if (loading > 0.f)
+  {
+    target = LOAD_BOX;
+    resp = .32f;
+  }
+  else if (toast.x > CARD_DRAW_MIN)
+    resp = .32f; // 关闭回弹期间也保持同速
+
+  const float next[4] = {target.x, target.x + target.w, target.y, target.y + target.h};
+  if (!g_hasLastTarget || fabsf(next[0] - lastTarget[0]) > .5f || fabsf(next[1] - lastTarget[1]) > .5f ||
+      fabsf(next[2] - lastTarget[2]) > .5f || fabsf(next[3] - lastTarget[3]) > .5f)
+  {
+    auto pair = [&](Spring &lo, Spring &hi, int base) {
+      const float move = g_hasLastTarget ? (next[base] + next[base + 1] - lastTarget[base] - lastTarget[base + 1]) / 2.f : 0.f;
+      Spring *lead = 0;
+      if (!(fabsf(move) < .5f || plain))
+        lead = move > 0.f ? &hi : &lo;
+      lo.lead = lead == &lo ? .72f : (lead ? 1.3f : 1.f);
+      hi.lead = lead == &hi ? .72f : (lead ? 1.3f : 1.f);
+    };
+    pair(card.lo, card.hi, 0);
+    pair(card.tp, card.bt, 2);
+    for (int i = 0; i < 4; i++)
+      lastTarget[i] = next[i];
+    g_hasLastTarget = true;
+  }
+  if (snapFocus)
+  {
+    snapFocus = false;
+    card.lo.x = next[0];
+    card.hi.x = next[1];
+    card.tp.x = next[2];
+    card.bt.x = next[3];
+    card.lo.v = card.hi.v = card.tp.v = card.bt.v = 0;
+  }
+  // demo：浮窗期间四边同速，不启用 lead 的快慢差，否则横向一边拖后腿、
+  // 看起来横向比纵向慢一截。只有普通光标移动才用 lead 做“带头/拖尾”。
+  const bool uniform = plain || floatActive();
+  // 浮窗展开期间上下边用临界阻尼：加载框(35px)变 toast(19px)时不会过冲
+  // 来回抖两下；关闭阶段恢复 BOUNCY，回到原光标时仍保留回弹。
+  const Dock d = {next[0], next[1], next[2], next[3], resp, floatOpen() ? 1.f : BOUNCY, uniform};
+  card.dockTo(d);
+}
+
+// 相位 4：页面/面板/缩放各弹簧目标。
+static void updateSceneTargets(float dt, bool plain)
+{
+  const uint8_t pf = PAGES[screen].flags;
+  fill.t = ((pf & PG_NOFILL) || holding || charge > 0.f) ? 0.f : 1.f;
+  page.t = ((screen == SC_CHART && chartFromMenu) || (pf & PG_SLIDE)) ? 1.f : 0.f;
+  since += dt;
+  for (int i = 0; i < 3; i++)
+    knobs[i].t = (screen == SC_ICONS && pick == 3) ? (i == 0 ? 10.f : i == 1 ? 3.f : 9.f)
+                                                   : (i == 0 ? 4.f : i == 1 ? 11.f : 7.f);
+  for (int r = 0; r < 4; r++)
+  {
+    pageRows[r].t = page.t;
+    pageRows[r].response = plain ? SLOW : .32f + r * .04f;
+  }
+  // cam.t 只由上面的 screen==SC_LIST 跟随选中行逻辑修改，不要在这里重置。
+  expand.t = (pf & PG_EXPAND) ? 1.f : 0.f;
+  segX.t = (float)SEG[seg];
+  dlg.t = (pf & PG_DIALOG) ? 1.f : 0.f;
+  chartPos.t = (screen == SC_CHART && !chartFromMenu) ? 1.f : 0.f;
+
+  const bool opening = inSub();
+  if (opening && g_lastZoomT == 0.f)
+    for (int r = 0; r < 4; r++)
+      rowS[r].x = rowS[r].v = .45f;
+  zoom.t = opening ? 1.f : 0.f;
+  g_lastZoomT = zoom.t;
+  // 进入子页面仍是 .32；退回主菜单（图标页）放慢一点到 .36。
+  zoom.response = opening ? .32f : .36f;
+  zoom.damping = opening ? .9f : .62f;
+  for (int r = 0; r < 4; r++)
+  {
+    rowS[r].t = opening ? 1.f : .6f;
+    rowS[r].response = opening ? .32f + r * .035f : .24f;
+    rowS[r].damping = opening ? .58f : 1.f;
+  }
+  pageA.t = (float)pick;
+  menu.t = (float)(pick >> 2);
+  // 层间滑动结束（或已经离开列表页）就撤掉同时绘制的那一层。
+  if (nestOther >= 0 && (screen != SC_LIST || nestRows[3].x >= .999f))
+    nestOther = -1;
+  // 位移要等四行弹簧真正静止才停：只按 x>=.999 收尾会把弹簧尾部提前清零
+  // （将来若调低阻尼，回弹的最高点也会被这一刀剪掉）。
+  if (nestFlying)
+  {
+    bool settled = screen == SC_LIST;
+    for (int r = 0; r < 4 && settled; r++)
+      if (fabsf(nestRows[r].x - 1.f) >= .002f || fabsf(nestRows[r].v) >= .02f)
+        settled = false;
+    if (settled)
+      nestFlying = false;
+  }
+  // 屏间滑动：落位（或已离开小组件屏，如半路 BACK 回主页）就撤掉同时画的旧屏。
+  // 门限与 nestRows 同款：位移要等弹簧真正静止才停，回弹尾段不被提前剪掉。
+  if (widgetFlying)
+  {
+    const bool settled = screen == SC_CHART &&
+                         fabsf(widgetPos.x - 1.f) < .002f && fabsf(widgetPos.v) < .02f;
+    if (settled || screen != SC_CHART)
+    {
+      widgetFlying = false;
+      widgetPos.x = widgetPos.v = widgetPos.t = 0;
+    }
+  }
+}
+
+// 相位 5：采样与 SYNC 加载状态机。
+static void updateSampling(float dt, Item *it)
+{
+  // 采样数据推进（移位/取新值/主页大数字滚动）属于应用内容，经 dataTick 调用。
+  TACT_APP.dataTick(dt);
+  if (loading > 0.f)
+  {
+    loading -= dt;
+    if (loading <= 0.f)
+    {
+      loading = 0;
+      ld.x = ld.t = ld.v = 0;
+      // 加载框结束后，toast 从加载框的位置接续形变（而不是重新从光标起弹）。
+      // 具体提示文案/成功判定由应用侧 syncDone 决定。
+      TACT_APP.syncDone();
+    }
+  }
+  // 加载框和 toast 共用同一个光标形变：有加载框时记住形态，收起期间继续按它画。
+  if (loading > 0.f)
+    g_shownLoad = true;
+  ld.t = loading > 0.f ? 1.f : 0.f;
+  spin += dt;
+  if (it->kind == K_OPTS)
+    wheel.t = (float)it->i;
+  show.t = (screen == SC_BOOT || screen == SC_SLEEP) ? 0.f : 1.f;
+  bar.t = it->kind == K_NUM ? (float)it->v : 0.f;
+}
+
+// 相位 6：开关弹簧、瞬时反馈目标、浮窗进度目标、吸附放宽。
+static void updateFeedback(bool plain)
+{
+  for (int i = 0; i < g_nleaves; i++)
+  {
+    Item *m = g_leaves[i];
+    if (!m->a)
+      continue;
+    if (m->a->t != (m->on ? 1.f : 0.f))
+    {
+      m->a->response = MOVE * (plain ? 1.f : (m->on ? 1.35f : .7f));
+      m->b->response = MOVE * (plain ? 1.f : (m->on ? .7f : 1.35f));
+    }
+    m->a->t = m->b->t = m->on ? 1.f : 0.f;
+  }
+  press.response = press.t ? .1f : .24f;
+  press.damping = press.t ? 1.f : .45f;
+  Item *it = cur();
+  arrow.t = (screen == SC_LIST && it->kind == K_GROUP) ? 1.f : 0.f;
+  thumb.t = lvl().count > 4 ? (float)lvl().sel / (lvl().count - 1) : 0.f;
+  thumbShow.t = (screen == SC_LIST && lvl().count > 4 && scrollLeft > 0.f) ? 1.f : 0.f;
+  tick.t = (toast.x > .8f && toastIcon) ? 1.f : 0.f;
+  // 对话框变体图标：卡片展开到 70% 后起划；关闭时 dlg 回落，图标随内容反向擦除。
+  dlgTick.t = (screen == SC_DIALOG && dlg.x > .7f) ? 1.f : 0.f;
+  // 形变进度同时服务于 toast 和 SYNC 加载框：两者都是光标卡片的一种形态。
+  toast.t = floatOpen() ? 1.f : 0.f;
+  if (toastLeft > 0.f)
+    g_shownLoad = false;
+  // 关闭阶段填充弹簧要赶在卡片收拢前聚成实心白：展开时 1.3x 的慢弹簧负责
+  // “白碎成点阵”的长过程；回去若同样慢，toast.x 越过 .35 让位时密度才三成，
+  // 看起来是硬切。关闭时用更快的响应，让反向聚白在卡片明显可见时就完成。
+  toastMix.response = toast.t > 0.f ? .32f : .12f;
+  toastMix.t = toast.t;
+
+  // 浮窗期间（含收起回弹）光标四边按像素取整显示，临时放宽吸附，
+  // 结束后恢复 1，避免影响其它页面跳转的动效。
+  const float edgeSnap = floatActive() ? 5.f : 1.f;
+  card.lo.snapMul = card.hi.snapMul = card.tp.snapMul = card.bt.snapMul = edgeSnap;
+}
+
+} // namespace tacti
+
+using namespace tacti;
+
+void tact_update(float dt)
+{
+  // 与 HTML 的 requestAnimationFrame 一致：dt 上限 33ms。
+  if (dt < 0.f)
+    dt = 0.f;
+  if (dt > 0.033f)
+    dt = 0.033f;
+  clockT += dt;
+  idle += dt;
+
+  // HTML 没有"普通曲线对比"复选框，plain 只由 CALM 决定。
+  const bool plain = TACT_APP.calm();
+  updateToastTimers(dt);
+  updateInput(dt);
+  Item *it = cur();
+  updateFocusTarget(it, plain);
+  updateSceneTargets(dt, plain);
+  updateSampling(dt, it);
+  updateFeedback(plain);
+  integrateSprings(dt, plain);
+}

@@ -1,0 +1,403 @@
+#pragma once
+
+//
+// TactUI 内核内部接口：跨编译单元共享的类型、状态与函数。
+// 原单文件匿名 namespace 的内部链接改为 namespace tacti 的外部链接，
+// 函数体逐字搬移，逻辑零改动（像素等价由冻结自检哈希验收）。
+// 本头文件不对外发布；公共 API 见 tact_ui.h。
+//
+
+#include "tact_ui.h"
+#include "tact_config.h"
+#include "tact_math.h"
+#include "tact_app.h"
+#include "tact_model.h"
+
+#include <math.h>
+#include <string.h>
+#include <stdio.h>
+
+#include <algorithm>
+using std::max;
+using std::min;
+
+struct TactGlyph; // 定义在 font5x7.h（仅 canvas/api 两个编译单元需要完整类型）
+
+namespace tacti {
+
+// ---------------------------------------------------------------------------
+// 弹簧
+// ---------------------------------------------------------------------------
+struct Spring
+{
+  float x, v, t, response, damping, lead;
+  // 速度系数：表达“相对基础参数慢/快多少”，仍与全局 MOTION 一起缩放。
+  float speed = 1.f;
+  // 积分系数缓存：有效 response/damping/scale/bounce 不变时复用，省掉每帧软浮点除法。
+  float cachedK = 0.f, cachedC = 0.f;
+  float cachedResp = -1.f, cachedDamp = -1.f, cachedScale = -1.f, cachedBounce = -1.f;
+  // 只对"绘制时会放大很多倍"的弹簧放宽吸附阈值，避免全局放宽影响别的动效。
+  float snapMul = 1.f;
+  Spring(float x0 = 0.f, float resp = .26f, float damp = .68f, float sp = 1.f)
+      : x(x0), v(0), t(x0), response(resp), damping(damp), lead(1.f), speed(sp) {}
+  // 只复位运动状态到冷启动值，保留 response/damping/lead/speed/snapMul 等配置。
+  void reset(float x0) { x = x0; v = 0.f; t = x0; }
+};
+
+// 卡片 actor：光标框和所有浮窗形态共用同一组四边弹簧——这就是“一个卡片生出万物”。
+// Dock 描述“本帧想停在哪、用什么手感”；dockTo() 只写目标和参数、从不写 x/v，
+// 所以中途换目标不会打断当前轨迹（弹出/收回都靠这一条）。
+struct Dock
+{
+  float lo, hi, tp, bt; // 左右上下四条边的目标位置
+  float resp;           // 基础响应时间
+  float damping;        // 四边阻尼（1 = 临界，BOUNCY = 带回弹）
+  bool uniform;         // 浮窗期间关掉 lead，四边同速
+};
+
+struct CardActor
+{
+  Spring lo, hi, tp, bt;
+  CardActor() : lo(63, MOVE, BOUNCY), hi(65, MOVE, BOUNCY), tp(31, MOVE, BOUNCY), bt(33, MOVE, BOUNCY) {}
+  R rect() const { return makeR(lo.x, tp.x, max(2.f, hi.x - lo.x), max(2.f, bt.x - tp.x)); }
+  void dockTo(const Dock &d)
+  {
+    lo.t = d.lo;
+    hi.t = d.hi;
+    tp.t = d.tp;
+    bt.t = d.bt;
+    lo.response = d.resp * (d.uniform ? 1.f : lo.lead);
+    hi.response = d.resp * (d.uniform ? 1.f : hi.lead);
+    tp.response = d.resp * (d.uniform ? 1.f : tp.lead);
+    bt.response = d.resp * (d.uniform ? 1.f : bt.lead);
+    // 四边用同一档阻尼。非浮窗时 d.damping 就是构造时的 BOUNCY，
+    // 逐帧取值不变；只有浮窗展开（damping=1）时左右边也跟着临界阻尼，
+    // 否则左右会以 .68 阻尼过冲约 1px，收尾时描边在相邻像素间来回跳。
+    lo.damping = hi.damping = tp.damping = bt.damping = d.damping;
+  }
+};
+
+struct Slot
+{
+  Spring s;
+  char now = ' ', old = ' ';
+  int dir = 1;
+};
+
+// ---------------------------------------------------------------------------
+// 菜单模型
+// ---------------------------------------------------------------------------
+// Item / Kind 已移到公共头 tact_model.h（namespace tact），此处引回 tacti，
+// 引擎代码沿用原名、零改动；枚举值一并引入以便非限定使用。
+using tact::Item;
+using tact::Kind;
+using tact::K_GROUP;
+using tact::K_NUM;
+using tact::K_SWITCH;
+using tact::K_OPTS;
+using tact::K_TIME;
+using tact::K_HOLD;
+using tact::K_DIALOG;
+using tact::K_SYNC;
+using tact::K_INFO;
+using tact::K_OFF;
+using tact::K_CHART;
+
+struct Level
+{
+  Item **items = 0;
+  int count = 0;
+  int sel = 0;
+  Spring cam;
+};
+
+// ---------------------------------------------------------------------------
+// 状态
+// ---------------------------------------------------------------------------
+enum Screen
+{
+  SC_BOOT,
+  SC_HOME,
+  SC_CHART,
+  SC_ICONS,
+  SC_LIST,
+  SC_PANEL,
+  SC_DIALOG,
+  SC_TIME,
+  SC_SLEEP,
+  SC_COUNT // 仅供 PAGES 表做尺寸断言，不是合法状态
+};
+
+// 提示队列：内部 say() 也能入队，避免连续触发时后一条把前一条直接覆盖。
+// toast 走“读完再换”——当前条显示满 TOAST_HOLD 后平滑切到下一条，
+// 卡片宽度用直接缓动（不用弹簧），不重新起弹。
+struct ToastMsg
+{
+  char text[48];
+  uint8_t icon;   // TactToastIcon：0=无，1=对勾（旧 check 布尔）
+  bool fromFocus; // true=从光标卡片形变；false=外部通知，从中点生成
+  bool error;     // 错误提示：整张卡片按 ERROR 样式绘制，且常驻直到按键关闭
+  R from;
+  float startX; // 起弹位置：普通 0；加载框转 toast 时 .5（从加载框接续）
+};
+
+struct KeyState
+{
+  bool active = false;
+  float t = 0.f, next = .4f;
+  bool used = false, dismiss = false;
+};
+
+// ---------------------------------------------------------------------------
+// 页面描述表
+// ---------------------------------------------------------------------------
+// 每个页面只声明三件事：焦点锚点、页面标志、基础响应。原来 page.t / fill.t /
+// expand.t 三条 OR 链和 updateFocusTarget 的 if 链要同步改五六处；现在新增页面
+// = 表里加一行 + 一个 anchor 函数，漏改的可能性从“五处”降到“一处”。
+enum : uint8_t
+{
+  PG_SUB = 1u << 0,    // 参与 图标→页面 的缩放转场
+  PG_SLIDE = 1u << 1,  // pageRows 横向滑入（page.t = 1）
+  PG_EXPAND = 1u << 2, // 焦点框展开成面板（expand.t = 1）
+  PG_NOFILL = 1u << 3, // 不画背景填充（面板类页面）
+  PG_DIALOG = 1u << 4, // 对话框形变进度（dlg.t = 1）
+};
+
+typedef R (*AnchorFn)(Item *it);
+struct PageDesc
+{
+  AnchorFn anchor;
+  uint8_t flags;
+  float resp;
+  Screen parent;     // BACK 时返回的页面；SC_COUNT = 没有上一级
+  void (*onLeave)(); // 离开前的副作用（目前只有列表页需要）
+};
+
+typedef void (*ContentFn)(int, int);
+
+// ---------------------------------------------------------------------------
+// 共享状态（定义在 tact_state.cpp；模型私有数组留在 tact_menu.cpp）
+// ---------------------------------------------------------------------------
+extern CardActor card;
+// 面板展开用更低阻尼：到位时有可见的“过头再收回”，与焦点框四边(BOUNCY=.68)一致。
+extern Spring fill, page, expand, show;
+extern Spring press, toast, tick, nudge;
+// 对话框变体图标的笔划进度（与 toast 的 tick 同款手感，独立实例）：
+// 卡片展开到 70% 后起划，关闭时随 dlg 回落反向擦除。
+extern Spring dlgTick;
+// toast 填充：基础参数与 toast 位置弹簧一致，只是速度系数 1.3 倍慢；
+// MOTION/CALM 全局变化时它会自动跟着变。
+extern Spring toastMix;
+extern Spring bar, grip, arrow, thumb, thumbShow;
+extern Spring pageRows[4];
+extern Spring wheel, dlg;
+extern Spring zoom, rowS[4], pageA;
+extern Spring ld, menu;
+extern Spring chartPos, shake;
+// 小组件屏间滑动进度（0=旧屏，1=新屏就位），手感与 chartPos 一致。
+extern Spring widgetPos;
+extern Spring segX, hop, knobs[3];
+// TIME 调整时只让卡片内的数字弹一下，外框保持不动（反馈发生在内容而非容器）。
+extern Spring timeDigit;
+
+extern Slot slots[3];
+// 主页温度大数字（4 倍字）的滚动槽位，与数值面板同款但独立实例。
+extern Slot hslots[4];
+
+extern Spring *g_springs[CAP_SPRINGS];
+extern int g_nsprings;
+
+// 内部帧缓冲（每像素 1 字节，0/1；present 打包成 1bpp 送屏）。
+extern uint8_t fb[128 * 64];
+extern int clipL, clipR, clipTop, clipBottom;
+extern int DX, DY, SINK;
+// 主页 ⇄ 小组件屏的整页上下滑动单独走这里，不会被 drawWidget() 里的 place() 清零。
+extern int SLIDE_Y;
+
+// ASCII 直接索引，避免每字符线性查表（软浮点/小屏上仍是可观的固定开销）。
+extern const TactGlyph *g_glyphMap[128];
+
+extern Item *g_root[8];
+extern Item *g_leaves[CAP_LEAVES];
+extern int g_nleaves;
+extern Spring g_switchSprings[CAP_SWITCH_SPRINGS];
+extern int g_nswsprings;
+// 模型池计数器：构造器在引擎侧（tact_menu.cpp），应用侧 buildModel 复位它。
+extern int g_nitems;
+
+// 导航层级栈：0 = 图标根。进入一层列表 push，返回时 pop；
+// 父层的 sel/cam 原样保留，回来时光标还停在原来那行。
+extern Level g_levels[LEVEL_MAX];
+extern int g_depth;
+#if TACT_SELFTEST
+// 自检探针：选中的是不是开关行、这一帧有没有真的把它画出来。
+// 用来守住“展开卡片接管选中行时漏画右侧控件”这类回归。
+extern int g_dbgSelSwitch, g_dbgSelDrawn;
+#endif
+
+// 层间滑动：每行一个弹簧（1 = 就位，0 = 刚进入）。push 时子层从右侧滑入、
+// 父层向左滑出；pop 反过来。行号用与 drawList 相同的显示行号，所以滚动时
+// 也是“当前可见的这四行”一起动。
+extern Spring nestRows[4];
+extern int nestDir;    // +1：子层从右进；-1：父层从左进
+extern int nestOther;  // 同时滑出的那一层；-1 = 没有转场
+// 滑动本身是否还在进行（含落位尾段）。nestOther 只决定“还要不要画滑出的那一层”，
+// 它在 q≈1 就清了；位移要一直应用到弹簧真正静止，否则弹簧尾部会被提前清零。
+extern bool nestFlying;
+
+extern Screen screen;
+extern float clockT, idle, charge;
+extern bool holding;
+extern char g_toastBuf[48]; // say() 独占缓冲，避免被 msg2() 轮转槽覆盖
+extern bool g_toastMorph;   // toast 是否正在从原光标变形展开
+extern const char *toastText;
+extern float toastLeft, scrollLeft;
+extern uint8_t toastIcon; // TactToastIcon：当前 toast 的图标动画编号
+extern R dlgFrom;
+extern const Item *dlgItem;
+// loadFrom 已弃用：SYNC 加载框和 toast 一样由光标四边形变绘制
+extern int choice, seg;
+extern float loading;
+extern bool g_shownLoad; // 关闭回弹期间仍按加载框内容绘制
+// 错误提示状态。原来 errorOn / errLook 两个布尔在每一处都成对赋值、值恒等，
+// 属于同一语义的双源记录；合并为一个，避免将来只改一处造成绘制与吞键不一致。
+extern bool errLook;
+extern float spin;
+extern bool chartFromMenu, snapFocus;
+// 当前小组件屏索引 / 屏间滑动时滑出的那一屏 / 滑动是否仍在进行（含落位尾段）。
+extern int g_widget, g_widgetFrom;
+extern bool widgetFlying;
+extern int zoomPage; // 0=list, 1=chart
+extern R subRect;
+extern bool g_hasLastTarget;
+extern float lastTarget[4];
+extern int pick;
+extern float since;
+extern bool g_Zactive;
+extern float Zx, Zy;
+extern float g_lastZoomT; // HTML 里 rowS 初始化判断的是 zoom.t（上一帧的目标）
+extern float g_pageE;
+extern bool g_pageSub;
+
+extern ToastMsg g_tq[4];
+extern int g_tqH, g_tqN;
+extern float g_toastW; // toast 卡片当前缓动宽度
+
+extern KeyState g_keys[4];
+
+// p^0.65 / p^1.35 查表：popup 每帧最多 6 次 powf()，C3 上是纯软件幂运算，
+// 256 段线性插值的视觉差异远小于 1 像素，但省掉每帧的全部 powf 调用。
+extern float g_powPos[257], g_powSize[257];
+
+// 顺序必须与 Screen 枚举一致（SC_BOOT ... SC_SLEEP）。定义在 tact_menu.cpp。
+extern const PageDesc PAGES[];
+
+// ---------------------------------------------------------------------------
+// 内联谓词（原 static 函数，被多个编译单元逐帧调用，保持内联）
+// ---------------------------------------------------------------------------
+inline Level &lvl() { return g_levels[g_depth]; }
+inline Item *cur() { return lvl().items[lvl().sel]; }
+inline bool iconOn(const Item *it) { return it->kind == K_SWITCH ? it->on : true; }
+
+inline R focusRect()
+{
+  return card.rect();
+}
+
+inline bool inSub()
+{
+  // 曲线页既可能从主页直接进（整页上下滑），也可能从菜单进（缩放子页）。
+  if (screen == SC_CHART)
+    return chartFromMenu;
+  return (PAGES[screen].flags & PG_SUB) != 0;
+}
+
+// toast 从 say() 到关闭动画结束都是模态：背景被 dim() 压黑，
+// 这段时间内按键不应穿透到下方界面。toast.x > .03 覆盖关闭动画阶段
+// （popup 在 t < .03 时不再绘制），toastLeft > 0 覆盖刚 say() 尚未起弹的帧。
+// 阈值与 popup() 的绘制门（t < .03 不画）保持一致：>= .03 即视为仍在显示。
+inline bool toastBlocking() { return toastLeft > 0.f || toast.x >= .03f; }
+// 进入动画结束：卡片已飞到目标矩形且基本静止（与缩放 still 同款判据）。
+// 只有在此之后用户按下 OK/BACK 才给卡片按压反馈，避免形变途中叠加位移。
+inline bool toastSettled() { return toast.x > .985f && fabsf(toast.v) < .2f; }
+
+// 浮窗阶段：open = 卡片目标仍在展开（toast 读秒中或 SYNC 加载中）；
+// active = open 或正在收回（toast.x 尚未落回 0）。这三个判断原来在 update 里
+// 以 "toastLeft > 0 || loading > 0 || toast.x > .02" 的形式重复写了四遍，
+// 现在集中到一处；表达式与原顺序逐字相同，取值不变。
+inline bool floatOpen() { return toastLeft > 0.f || loading > 0.f; }
+inline bool floatActive() { return floatOpen() || toast.x > CARD_DRAW_MIN; }
+
+inline float cardH() { return errLook ? CARD_H_ERR : CARD_H; }
+
+// ---------------------------------------------------------------------------
+// 跨编译单元函数（默认参数只写在声明处；定义处函数体逐字搬移）
+// ---------------------------------------------------------------------------
+// tact_canvas.cpp —— 像素原语热点同编译单元
+void px(int x, int y, int mode);
+void rect(float x, float y, float w, float h, int mode = 1, float density = 1.f);
+void frameRect(float x, float y, float w, float h, float density = 1.f);
+void shadow(float x, float y, float w, float h, int o = 0);
+float width(const char *s, float k = 1.f);
+void text(const char *s, float x, float y, float k = 1.f, int mode = 1, float density = 1.f);
+void dim();
+
+// tact_spring.cpp
+void addSpring(Spring *s);
+void integrateSprings(float dt, bool plain);
+
+// tact_card.cpp —— toast 队列与卡片外壳
+float toastWidth(const char *s, int icon);
+void pushToast(const char *s, int icon, bool fromFocus, bool error, const R *from, float startX);
+void popToast(bool cold);
+void sayFrom(const char *s, int icon, const R *from, float startX, bool fromFocus, bool error,
+             bool fromLoad = false);
+void say(const char *s, int icon = TACT_TOAST_NONE);
+void cardShell(int X, int Y, int W, int H, int sink, bool outer, bool inner, bool shadowOn);
+void withCardContent(int X, int Y, int W, int H, int sink, ContentFn content, int cx, int cy);
+void popup(float t, const R *from, float tw, float th, int sink, float shakeX, ContentFn content,
+           float contentFrom = .5f, float minT = .03f);
+
+// tact_menu.cpp —— 模型构造器、字符串、导航栈、页面表
+// 构造器是通用模型机制，留在引擎；具体菜单树由应用侧 buildModel 调用它们搭建。
+Item *mk(const char *n, Kind k);
+Item *newNum(const char *n, int v);
+Item *newSw(const char *n, bool on);
+Item *newOpts(const char *n, const char **opts, int cnt);
+Item *newTime(const char *n, int h, int m);
+Item *newGroup(const char *n, Item **sub, int cnt);
+Item *newDlg(const char *title, const char *body, int kind, const char *ok, const char *cancel);
+void addLeaf(Item *it);
+void resetAll();
+const char *msg2(const char *a, const char *b);
+const char *intStr(int v);
+const char *pad2(int v);
+const char *charStr(char c);
+const char *clockText(const int t[2]);
+void setDigits(int v, int dir);
+void setHomeTemp(int dir);
+void startNest(int dir, int other);
+float nestDx(int row, int mode);
+bool pushLevel(Item **items, int count);
+void popLevel();
+
+// 动态字符串轮转缓冲：唯一 Id 做模板参数，实例化后是互相独立的缓冲组。
+// 引擎侧实例化 MSG2/INTSTR/PAD2/CHARSTR/CLOCKTEXT，应用侧 temp() 实例化 TEMP，
+// 各自编译单元各持一份，互不覆盖（不能只按尺寸复用实例化）。
+enum class ScratchId : uint8_t { MSG2, INTSTR, PAD2, CHARSTR, CLOCKTEXT, TEMP };
+template <ScratchId Id, int N>
+static char *scratch()
+{
+  static char buf[4][N];
+  static unsigned k = 0;
+  return buf[k++ & 3];
+}
+
+// tact_shell_input.cpp
+void step(int dir);
+void sleepNow();
+
+// tact_shell_draw.cpp —— 缩放转场的内容坐标位移（引擎列表/焦点与应用侧曲线页共用）
+void place(float ax, float ay, float r);
+
+} // namespace tacti

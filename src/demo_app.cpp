@@ -1,0 +1,643 @@
+//
+// 应用内容（demo）：菜单树、图标画笔、主页/曲线页、采样数据、对话框/加载框内容。
+// 这些原来混在引擎里，阶段 B 倒置到应用侧；引擎（lib/TactUI）只保留通用机制，
+// 经 const TactApp TACT_APP 函数指针表读取这里的内容。函数体自内核逐字搬移，
+// 调用顺序/取整位置/浮点运算不变，逐帧像素等价由冻结自检哈希验收。
+//
+// 本文件包含 tact_internal.h 以使用引擎的绘制原语（rect/text/px/...）与共享状态
+// （弹簧/裁剪/DX-DY/导航栈等）。第一版只要求逐像素重建现有 demo；
+// 便捷 API（tact::begin/setInput/模型构造器）见 tact.h 与 tact_model.h。
+//
+
+#include "tact_internal.h"
+
+namespace tacti {
+
+// ---------------------------------------------------------------------------
+// 采样数据（温度曲线）：缓冲、计数与时钟都属应用内容。
+// ---------------------------------------------------------------------------
+static float samples[57];
+static float sampleClock = 0.f;
+static int sampleN = 60;
+
+static float sample(int n) { return 24.6f + sinf(n * .13f) * 1.1f + sinf(n * .41f) * .45f; }
+
+static const char *temp()
+{
+  char *p = scratch<ScratchId::TEMP, 12>();
+  // 避免每帧 snprintf("%.1f") 的软浮点格式化；采样值恒为正。
+  const int v = (int)(samples[56] * 10.f + 0.5f);
+  snprintf(p, 12, "%d.%d", v / 10, v % 10);
+  return p;
+}
+
+// 温度值 → 曲线纵坐标（24.6 基准、11 缩放），demo 特定的映射。
+static int chartY(float v) { return JR(clampf(40.f - (v - 24.6f) * 11.f, 20.f, 60.f)); }
+
+// ---------------------------------------------------------------------------
+// 菜单模型：命名项指针与子表是 demo 内容；构造器（mk/newNum/...）由引擎提供。
+// ---------------------------------------------------------------------------
+static Item *g_bright, *g_volume, *g_timer, *g_motion, *g_wireless, *g_invert, *g_autoSleep, *g_calm;
+static Item *g_erase; // ERASE 对话框：确认后复位全部设置
+static Item *g_dlgSub[4]; // 对话框变体演示（完成/询问/警告/错误），自检脚本也用它
+static Item *g_displaySub[3], *g_soundSub[2], *g_systemSub[8], *g_timeSub[2];
+
+static void buildModel()
+{
+  g_nitems = g_nleaves = g_nswsprings = 0;
+
+  static const char *modeOpts[3] = {"AUTO", "MANUAL", "NIGHT"};
+  g_bright = newNum("BRIGHTNESS", 80);
+  Item *invert = g_invert = newSw("INVERT", false);
+  Item *mode = newOpts("MODE", modeOpts, 3);
+  g_displaySub[0] = g_bright;
+  g_displaySub[1] = invert;
+  g_displaySub[2] = mode;
+
+  g_volume = newNum("VOLUME", 45);
+  Item *keyTone = newSw("KEY TONE", true);
+  g_soundSub[0] = g_volume;
+  g_soundSub[1] = keyTone;
+
+  // 主菜单不再直接放开关：WIRELESS 改成子页面，真正的开关放进去。
+  static Item *wirelessSub[1];
+  g_wireless = newSw("WIRELESS", true);
+  wirelessSub[0] = g_wireless;
+
+  g_motion = newNum("MOTION", 50);
+  Item *motion = g_motion;
+  Item *autoSleep = g_autoSleep = newSw("AUTO SLEEP", true);
+  Item *calm = g_calm = newSw("CALM", false);
+  Item *reset = mk("RESET", K_HOLD);
+  g_erase = newDlg("ERASE ALL?", "CLEARS SETTINGS", TACT_DLG_WARN, "ERASE", "CANCEL");
+  g_systemSub[0] = motion;
+  g_systemSub[1] = autoSleep;
+  g_systemSub[2] = calm;
+  g_systemSub[3] = reset;
+  g_systemSub[4] = g_erase;
+
+  // 嵌套列表演示：SYSTEM 的第二层。三种叶子各一个（提示 / 数值面板 / 开关），
+  // 顺带覆盖“在嵌套层里开面板再返回”的路径。
+  static Item *diagSub[3];
+  Item *uptime = mk("UPTIME", K_INFO);
+  uptime->info = "2H 14M";
+  Item *samplesItem = newNum("SAMPLES", 32);
+  Item *logSw = newSw("LOG", false);
+  diagSub[0] = uptime;
+  diagSub[1] = samplesItem;
+  diagSub[2] = logSw;
+  g_systemSub[5] = newGroup("DIAGNOSTICS", diagSub, 3);
+
+  Item *chart = mk("CHART", K_CHART);
+  g_timer = newTime("TIMER", 7, 30);
+  Item *sync = mk("SYNC", K_SYNC);
+  g_timeSub[0] = g_timer;
+  g_timeSub[1] = sync;
+
+  g_root[0] = newGroup("DISPLAY", g_displaySub, 3);
+  g_root[1] = newGroup("SOUND", g_soundSub, 2);
+  g_root[2] = newGroup("WIRELESS", wirelessSub, 1);
+  // 四种对话框变体（完成/询问/警告/错误）：正常固件挂在 SYSTEM → DIALOG；
+  // 自检固件不进菜单树（冻结树保持 6 项），仅供第五段脚本经 tact_demo_dialog 打开。
+  g_dlgSub[0] = newDlg("SAVED", "SETTINGS STORED", TACT_DLG_DONE, 0, 0);
+  g_dlgSub[1] = newDlg("REBOOT?", "RESTART DEVICE", TACT_DLG_ASK, 0, 0);
+  g_dlgSub[2] = newDlg("LOW POWER", "BATTERY BELOW 10", TACT_DLG_WARN, 0, 0);
+  g_dlgSub[3] = newDlg("NO LINK", "CHECK WIRELESS", TACT_DLG_ERROR, 0, 0);
+  for (int i = 0; i < 4; i++)
+    addLeaf(g_dlgSub[i]);
+#if TACT_SELFTEST
+  g_root[3] = newGroup("SYSTEM", g_systemSub, 6);
+#else
+  // 图标动画选项测试（仅正常固件；自检固件保持冻结菜单树，哈希基线不动）：
+  // SYSTEM 末尾追加 TOAST 组，四个 K_INFO 各带一种图标，OK 即弹对应动画。
+  static Item *toastSub[4];
+  static const char *toastNames[4] = {"CHECK", "CROSS", "WARN", "PARTY"};
+  for (int i = 0; i < 4; i++)
+  {
+    Item *ti = mk(toastNames[i], K_INFO);
+    ti->icon = (uint8_t)(i + 1); // TACT_TOAST_CHECK..PARTY
+    toastSub[i] = ti;
+    addLeaf(ti);
+  }
+  g_systemSub[6] = newGroup("TOAST", toastSub, 4);
+  g_systemSub[7] = newGroup("DIALOG", g_dlgSub, 4);
+  g_root[3] = newGroup("SYSTEM", g_systemSub, 8);
+#endif
+  g_root[4] = chart;
+  g_root[5] = newGroup("TIME", g_timeSub, 2);
+  // 版本信息同样改成子页面：进入后分行显示，点击单行弹提示。
+  static Item *aboutSub[2];
+  Item *ver = mk("VERSION", K_INFO);
+  ver->info = "UI V12";
+  Item *model = mk("MODEL", K_INFO);
+  model->info = "ESP32-C3";
+  aboutSub[0] = ver;
+  aboutSub[1] = model;
+  g_root[6] = newGroup("ABOUT", aboutSub, 2);
+  g_root[7] = mk("POWER", K_OFF);
+
+  // root.flatMap(i => i.sub || [i])，顺序保持一致
+  addLeaf(g_bright);
+  addLeaf(invert);
+  addLeaf(mode);
+  addLeaf(g_volume);
+  addLeaf(keyTone);
+  addLeaf(g_wireless);
+  addLeaf(motion);
+  addLeaf(autoSleep);
+  addLeaf(calm);
+  addLeaf(reset);
+  addLeaf(g_erase);
+  addLeaf(chart);
+  addLeaf(g_timer);
+  addLeaf(sync);
+  addLeaf(ver);
+  addLeaf(model);
+  addLeaf(uptime);
+  addLeaf(samplesItem);
+  addLeaf(logSw); // 嵌套层的开关也必须进表，否则 a/b 弹簧不会跟随 on 变化
+  addLeaf(g_root[7]);
+}
+
+// 冷启动数据复位：填充采样缓冲、初始化主页大数字、复位采样计数。
+static void appInit()
+{
+  for (int i = 0; i < 57; i++)
+    samples[i] = sample(i + 4);
+  setHomeTemp(0); // 初始化主页大数字槽位
+  sampleClock = 0;
+  sampleN = 60;
+}
+
+// ---------------------------------------------------------------------------
+// 设置读取：引擎每帧据此驱动全局动效/送屏。直接读 demo 菜单项。
+// ---------------------------------------------------------------------------
+static int appMotion() { return g_motion->v; }
+static int appBrightness() { return g_bright->v; }
+static bool appInvert() { return g_invert->on; }
+static bool appCalm() { return iconOn(g_calm); }
+static bool appAutoSleep() { return iconOn(g_autoSleep); }
+static bool appIconOn(int n) { return iconOn(n == 2 ? g_wireless : g_root[n]); }
+
+// 每帧采样推进：移位、取新值、按升降滚动主页大数字。原 updateSampling 的采样段逐字搬移。
+static void appDataTick(float dt)
+{
+  sampleClock += dt;
+  if (sampleClock > .25f)
+  {
+    sampleClock = 0;
+    for (int i = 0; i < 56; i++)
+      samples[i] = samples[i + 1];
+    const float prev = samples[56];
+    samples[56] = sample(++sampleN);
+    setHomeTemp(samples[56] > prev ? 1 : -1);
+  }
+}
+
+// SYNC 加载完成：从加载框位置接续形变成 toast，成功/失败文案由 wireless 决定。
+static void appSyncDone()
+{
+  // 错误状态随消息入队，只有轮到它显示时才生效，不会错盖到别的提示上。
+  const R loadBox = LOAD_BOX_DONE;
+  const bool ok = iconOn(g_wireless);
+  sayFrom(ok ? "SYNCED" : "NO LINK", ok, &loadBox, .5f, false, !ok, true);
+}
+
+// 对话框确认：ERASE 的右键（ERASE）复位全部设置并弹提示；其它对话框只关闭。
+static void appDlgResult(const Item *it, int choice)
+{
+  if (it == g_erase && choice == 1)
+  {
+    resetAll();
+    say("ERASED", TACT_TOAST_CHECK);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 主页 / 曲线页内容
+// ---------------------------------------------------------------------------
+static void header(const char *title, int x, int y, float w)
+{
+  text(title, x + 5, y + 4);
+  rect(x, y + 14, w, 1);
+}
+
+static void drawHome(float density)
+{
+  const float n = nudge.x;
+  auto off = [&](int r) { return -pageRows[r].x * 128.f; };
+  text("ROOM", 8 + off(0), 6 + n, 1, 1, density);
+  text("C", 108 + off(1), 20 + n, 1, 1, density);
+  {
+    // 主页大数字与数值面板同款滚动：旧字先清除，新字再写入，避免重叠闪烁。
+    const float baseX = 8 + off(1), baseY = 20 + n;
+    // 设计理念：反馈位移 1~3px 就够。大数字只做一次轻微的“跳格”，
+    // 不再整字滚过一整个字高，避免喧宾夺主。
+    static const float STEP = 8.f;
+    clipTop = 17;
+    clipBottom = 58;
+    for (int i = 0; i < 4; i++)
+    {
+      Slot &o = hslots[i];
+      const float cx = baseX + i * 24.f;
+      if (o.now == '.' || o.now == ' ')
+      {
+        text(charStr(o.now), cx, baseY, 4, 1, density);
+        continue;
+      }
+      const float q = o.s.x;
+      if (o.old != ' ' && fabsf(q) > .02f)
+        text(charStr(o.old), cx, baseY + (q - o.dir) * STEP, 4, 0, density);
+      text(charStr(o.now), cx, baseY + q * STEP, 4, 1, density);
+    }
+    clipTop = 0;
+    clipBottom = 64;
+  }
+  const int x = JR(off(0) + 105), y = JR(6 + n);
+  // 电池与无线图标必须和主页文字共用 density：亮屏/息屏整页淡入淡出时
+  // 一起抖动消失，不能保持满亮留在右上角。
+  frameRect(x, y, 15, 7, density);
+  rect(x + 15, y + 2, 2, 3, 1, density);
+  rect(x + 2, y + 2, 9, 3, 1, density);
+  if (iconOn(g_wireless))
+  {
+    rect(x - 11, y, 7, 1, 1, density);
+    rect(x - 12, y + 1, 1, 1, 1, density);
+    rect(x - 4, y + 1, 1, 1, 1, density);
+    rect(x - 9, y + 3, 3, 1, 1, density);
+    rect(x - 10, y + 4, 1, 1, 1, density);
+    rect(x - 6, y + 4, 1, 1, 1, density);
+    rect(x - 8, y + 6, 1, 1, 1, density);
+  }
+}
+
+static void drawChart()
+{
+  place(20, 5, 0);
+  text("ROOM", 3, 2);
+  place(108, 5, 0);
+  {
+    const char *s = msg2(temp(), " C");
+    text(s, 125 - width(s), 2);
+  }
+  place(64, 11, 1);
+  rect(0, 11, 128, 1);
+  for (int x = 2; x < 118; x += 4)
+  {
+    place(x, 40, 2);
+    px(x, 40, 1);
+  }
+  const float k = g_Zactive ? rowS[2].x : 1.f;
+  const float f = sampleClock / .25f;
+  auto mx = [&](float x) { return JR(64.f + (x - 64.f) * k); };
+  auto my = [&](float y) { return JR(32.f + (y - 32.f) * k); };
+  place(64, 32, 2);
+  bool hasLast = false;
+  int lastX = 0, lastY = 0;
+  for (int i = 0; i < 57; i++)
+  {
+    const float x = 7.f + (i - f) * 2.f;
+    if (x < 2.f || x > 119.f)
+    {
+      hasLast = false;
+      continue;
+    }
+    const int X = mx(x), Y = my((float)chartY(samples[i]));
+    if (hasLast)
+    {
+      const int mid = JR((lastX + X) / 2.f);
+      rect(lastX, lastY, max(1, mid - lastX), 1);
+      rect(mid, min(lastY, Y), 1, abs(Y - lastY) + 1);
+      rect(mid, Y, max(1, X - mid), 1);
+    }
+    lastX = X;
+    lastY = Y;
+    hasLast = true;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 纯显示小组件：第 0 屏 = 温度曲线（原 drawChart 逐字保留，冻结基线）；
+// 第 1~3 屏 = 数据展板（大号读数 / 双指标分栏 / 信号波形）。
+// 展板统一极简版式：细标题行 + 1px 分隔线 + 大号数字 + 底部图形，留白克制。
+// 自检默认 1 屏保持冻结前缀；正常固件默认 4 屏。
+// ---------------------------------------------------------------------------
+#if TACT_SELFTEST
+static int demoWidgets = 1;
+#else
+static int demoWidgets = 4;
+#endif
+static int appWidgetCount() { return demoWidgets; }
+
+// 数据只来自 demo 自身状态，不读墙上时钟；锚点与绘制共用同一组坐标。
+static int miniBar(int i, int cen, int span, int lo, int hi)
+{
+  return clampi(JR((samples[i * 2] - (float)cen) * (float)span), lo, hi);
+}
+
+// 第 1 屏：主读数展板。大号温度 + 底部一条安静的迷你趋势。
+static void drawBoardTemp(float density)
+{
+  text("TEMP", 8, 6, 1, 1, density);
+  {
+    const char *s = msg2(temp(), " C");
+    text(s, 120 - width(s), 6, 1, 1, density);
+  }
+  rect(8, 15, 112, 1, 1, density);
+
+  const char *v = temp();
+  text(v, 8, 22, 3, 1, density);
+  text("C", 8.f + width(v, 3.f) + 3.f, 34, 1, 1, density);
+
+  for (int i = 0; i < 28; i++)
+  {
+    const int h = miniBar(i, 25, 7, 2, 12);
+    rect(8 + i * 4, 55 - h, 1, h, 1, density);
+  }
+}
+
+// 第 2 屏：双指标分栏。左温度、右亮度，中间一根 1px 竖线，底部进度条。
+static void drawBoardSplit(float density)
+{
+  text("SENSOR", 8, 6, 1, 1, density);
+  rect(8, 15, 112, 1, 1, density);
+
+  text("TEMP", 8, 20, 1, 1, density);
+  text(temp(), 8, 30, 2, 1, density);
+  text("BRIGHT", 70, 20, 1, 1, density);
+  text(intStr(g_bright->v), 70, 30, 2, 1, density);
+  rect(63, 19, 1, 21, 1, density);
+
+  frameRect(8, 46, 112, 8, density);
+  // 进度条的填充由光标框承担（见 appWidgetAnchor）：两者几何完全重合，
+  // 如果这里也画一遍，XOR 会把填充抵消成黑色。外框仍留在这里。
+}
+
+// 第 3 屏：信号波形。28 根 2px 柱贴地，数据与温度曲线同源。
+static void drawBoardWave(float density)
+{
+  text("SIGNAL", 8, 6, 1, 1, density);
+  text("72 BPM", 120 - width("72 BPM"), 6, 1, 1, density);
+  rect(8, 15, 112, 1, 1, density);
+  rect(8, 54, 112, 1, 1, density);
+  for (int i = 0; i < 28; i++)
+  {
+    const int h = miniBar(i, 23, 10, 3, 22);
+    rect(8 + i * 4, 54 - h, 2, h, 1, density);
+  }
+}
+
+static void appDrawWidget(int i, float density)
+{
+  // 第 0 屏曲线页是冻结基线，不参与限位轻推。
+  if (i == 0)
+  {
+    drawChart();
+    return;
+  }
+  // 限位轻推：和主界面 UP 到顶时同一条 nudge 弹簧，整块展板跟着上下弹一下。
+  // 用 DY 偏移而不是逐处改 y，展板里的文字/线条/柱子一起走，绘制体保持原样。
+  const int dy = DY;
+  DY = JR(nudge.x);
+  if (i == 1)
+    drawBoardTemp(density);
+  else if (i == 2)
+    drawBoardSplit(density);
+  else
+    drawBoardWave(density);
+  DY = dy;
+}
+
+static R appWidgetAnchor(int i)
+{
+  if (i == 0)
+    return makeR(117, (float)chartY(samples[56]) - 2.f, 5.f, 5.f);
+  // 展板光标贴各屏自己的语义定形，水平坐标都不跟数据乱跑：
+  //   TEMP  —— 读数行尾的白色块（4x21，紧接在 "24.6 C" 之后），与数字同高；
+  //   SPLIT —— 就是底部那根进度条的填充段（外框留给内容画），宽度随亮度，
+  //            翻页时进度条自己从光标前一形态长出来；
+  //   WAVE  —— 中间那根信号柱顶上的悬浮标记（4x4），纵向随柱高走。
+  // 展板内容用 DY 做限位轻推，锚点必须加同一个整数位移，否则轻推瞬间
+  // 光标留在原地、和内容错开。
+  const float n = (float)JR(nudge.x);
+  if (i == 1)
+    return makeR(89.f, 22.f + n, 4.f, 21.f);
+  if (i == 2)
+    return makeR(9.f, 47.f + n, (float)JR(110.f * g_bright->v / 100.f), 6.f);
+  const int h = miniBar(14, 23, 10, 3, 22);
+  return makeR(63.f, 49.f - h + n, 4.f, 4.f);
+}
+
+// ---------------------------------------------------------------------------
+// 图标画笔：R/P/box 三个方法 + 每个图标的绘制体。坐标相对 ix/iy，
+// 每个分支内部的调用顺序、取整位置与原来逐句一致。
+// ---------------------------------------------------------------------------
+struct IconPen
+{
+  int ix, iy;
+  void R(int a, int b, int w, int h, int m = 1) { rect(ix + a, iy + b, w, h, m); }
+  void P(const int (*list)[2], int cnt)
+  {
+    for (int i = 0; i < cnt; i++)
+      R(list[i][0], list[i][1], 1, 1);
+  }
+  void box(int a, int b, int w, int h)
+  {
+    R(a, b, w, 1);
+    R(a, b + h - 1, w, 1);
+    R(a, b, 1, h);
+    R(a + w - 1, b, 1, h);
+  }
+};
+
+// 0：显示器 + 逐行填充
+static void iconDisplay(IconPen &p, float t)
+{
+  p.box(1, 1, 16, 12);
+  p.R(8, 13, 2, 2);
+  p.R(5, 15, 8, 1);
+  const int k = JR(clampf(t * 1.4f) * 6.f);
+  p.R(4, 4, k, 1);
+  p.R(4, 6, max(0, k + 2), 1);
+  p.R(4, 8, max(0, k - 2), 1);
+}
+
+// 1：喇叭 + 两档信号弧
+static void iconSpeaker(IconPen &p, float t)
+{
+  static const int wifi1[4][2] = {{11, 7}, {12, 8}, {12, 9}, {11, 10}};
+  static const int wifi2[10][2] = {{13, 4}, {14, 5}, {15, 6}, {15, 7}, {15, 8}, {15, 9}, {15, 10}, {15, 11}, {14, 12}, {13, 13}};
+  p.box(1, 6, 4, 6);
+  for (int i = 0; i < 5; i++)
+  {
+    p.R(5 + i, 5 - i + 1, 1, 1);
+    p.R(5 + i, 11 + i, 1, 1);
+  }
+  p.R(9, 2, 1, 14);
+  if (t > .25f)
+    p.P(wifi1, 4);
+  if (t > .6f)
+    p.P(wifi2, 10);
+}
+
+// 2：WIRELESS 的三档信号弧（HTML 里分别是 8 / 12 / 16 点）
+static void iconWireless(IconPen &p, float t, bool on)
+{
+  static const int arc1[8][2] = {{5, 11}, {6, 10}, {7, 9}, {8, 9}, {9, 9}, {10, 9}, {11, 10}, {12, 11}};
+  static const int arc2[12][2] = {{3, 8}, {4, 7}, {5, 6}, {6, 5}, {7, 5}, {8, 5}, {9, 5}, {10, 5}, {11, 5}, {12, 6}, {13, 7}, {14, 8}};
+  static const int arc3[16][2] = {{1, 5}, {2, 4}, {3, 3}, {4, 2}, {5, 2}, {6, 1}, {7, 1}, {8, 1}, {9, 1}, {10, 1}, {11, 1}, {12, 2}, {13, 2}, {14, 3}, {15, 4}, {16, 5}};
+  p.R(8, 13, 2, 2);
+  if (t > .2f)
+    p.P(arc1, 8);
+  if (t > .45f)
+    p.P(arc2, 12);
+  if (t > .7f)
+    p.P(arc3, 16);
+  if (!on)
+    for (int i = 1; i < 16; i++)
+    {
+      p.R(i + 1, i, 1, 1, 0);
+      p.R(i, i, 1, 1);
+    }
+}
+
+// 4：折线图
+static void iconChart(IconPen &p, float t)
+{
+  static const int chartPts[13][2] = {{3, 12}, {4, 11}, {5, 10}, {6, 9}, {7, 10}, {8, 11}, {9, 10}, {10, 8}, {11, 6}, {12, 5}, {13, 6}, {14, 4}, {15, 2}};
+  p.R(1, 1, 1, 15);
+  p.R(1, 15, 17, 1);
+  const int m = JR(clampf(t) * 13.f);
+  for (int i = 0; i < m; i++)
+    p.R(chartPts[i][0], chartPts[i][1], 2, 2);
+}
+
+// 5：方框 + 旋转扇叶
+static void iconSpinner(IconPen &p, float t)
+{
+  p.box(2, 2, 15, 15);
+  p.R(9, 5, 1, 5);
+  const int q = JR(clampf(t) * 4.f) % 4;
+  if (q == 0)
+    p.R(10, 9, 4, 1);
+  else if (q == 1)
+    p.R(9, 10, 1, 4);
+  else if (q == 2)
+    p.R(5, 9, 4, 1);
+  else
+    p.R(10, 9, 4, 1);
+}
+
+// 6：方框 + 电量条
+static void iconGauge(IconPen &p, float t)
+{
+  p.box(2, 2, 15, 15);
+  p.R(8, 5, 3, 2);
+  p.R(8, 8, 3, max(1, JR(clampf(t) * 6.f)));
+}
+
+// 7：灯泡 + 灯丝
+static void iconBulb(IconPen &p, float t)
+{
+  p.R(3, 5, 1, 9);
+  p.R(15, 5, 1, 9);
+  p.R(4, 14, 2, 1);
+  p.R(13, 14, 2, 1);
+  p.R(6, 15, 7, 1);
+  p.R(4, 4, 2, 1);
+  p.R(13, 4, 2, 1);
+  p.R(8, 1 + JR((1.f - clampf(t)) * 3.f), 3, 8);
+}
+
+// 3（以及任何未列出的编号）：三条旋钮
+static void iconKnobs(IconPen &p)
+{
+  for (int i = 0; i < 3; i++)
+  {
+    const int b = 3 + i * 5, k = JR(knobs[i].x);
+    p.R(1, b, 16, 1);
+    p.R(k, b - 2, 5, 5, 0);
+    p.box(k, b - 2, 5, 5);
+  }
+}
+
+static void drawIcon(int n, float x, float y, float t, bool on)
+{
+  IconPen p = {JR(x), JR(y)};
+  if (n == 0)
+    iconDisplay(p, t);
+  else if (n == 1)
+    iconSpeaker(p, t);
+  else if (n == 2)
+    iconWireless(p, t, on);
+  else if (n == 4)
+    iconChart(p, t);
+  else if (n == 5)
+    iconSpinner(p, t);
+  else if (n == 6)
+    iconGauge(p, t);
+  else if (n == 7)
+    iconBulb(p, t);
+  else
+    iconKnobs(p);
+}
+
+// ---------------------------------------------------------------------------
+// SYNC 加载框内容（对话框内容改用引擎通用布局：dlgContent = nullptr）
+// ---------------------------------------------------------------------------
+static void loadContent(int x, int y)
+{
+  header("SYNC", x, y, 56);
+  for (int i = 0; i < 4; i++)
+  {
+    const float up = max(0.f, sinf(spin * 9.f - i * .8f));
+    rect(47 + i * 9, JR(y + 24.f - up * 4.f), 6, 6);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 内容接缝实例：引擎经这张表读取上面的全部内容。字段顺序必须与 tact_app.h 一致。
+// ---------------------------------------------------------------------------
+const TactApp TACT_APP = {
+    buildModel,
+    appInit,
+    appMotion,
+    appBrightness,
+    appInvert,
+    appCalm,
+    appAutoSleep,
+    appIconOn,
+    drawHome,
+    drawIcon,
+    appWidgetCount,
+    appDrawWidget,
+    appWidgetAnchor,
+    appDataTick,
+    temp,
+    0, // dlgContent：nullptr = 用引擎通用对话框布局（Item 的 dlgKind/按钮标签）
+    loadContent,
+    appSyncDone,
+    appDlgResult,
+};
+
+#if TACT_SELFTEST
+// 仅自检固件：临时切换小组件屏数（runWidgetScript 用），正常固件不编译。
+void tact_demo_widgets(int n) { demoWidgets = n; }
+// 仅自检固件：弹一条指定图标的 toast（runToastIconScript 用）。
+void tact_demo_toast(int icon) { say("ICON TEST", icon); }
+// 仅自检固件：直接打开指定变体的对话框（runDialogScript 用）。不依赖菜单导航：
+// 压入一个临时层级，让 cur() 指向对应变体项，并把卡片起始点设回屏幕中心。
+void tact_demo_dialog(int kind)
+{
+  if (!pushLevel(g_dlgSub, 4))
+    return;
+  lvl().sel = clampi(kind, 0, 3);
+  dlgFrom = makeR(63, 31, 2, 2);
+  dlgItem = cur();
+  dlgTick.x = dlgTick.v = 0.f;
+  choice = 0;
+  screen = SC_DIALOG;
+}
+#endif
+
+} // namespace tacti

@@ -1,0 +1,283 @@
+//
+// 通用模型机制（构造器/池）、动态字符串、滚动槽位、导航层级栈与页面描述表。
+// 具体菜单树由应用侧 buildModel 调用这里的构造器搭建（见 src/demo_app.cpp）。
+//
+
+#include "tact_internal.h"
+
+namespace tacti {
+
+// ---------------------------------------------------------------------------
+// 菜单模型构造器（通用机制；模型池只被这些构造器触碰）
+// ---------------------------------------------------------------------------
+static Item g_items[CAP_ITEMS];
+int g_nitems = 0;
+
+Item *mk(const char *n, Kind k)
+{
+  // 容量保护：static_assert 已保证当前模型不越界，这里防后续扩展时悄悄踩坏相邻静态数据。
+  if (g_nitems >= CAP_ITEMS)
+    return &g_items[CAP_ITEMS - 1];
+  Item *it = &g_items[g_nitems++];
+  // 池槽位复用：先清掉上一轮 buildModel 的残留字段（info/v/on/a/b/sub 等），
+  // 否则重复 tact_ui_init() 且模型结构变化时旧值会漏进新项。
+  *it = Item();
+  it->n = n;
+  it->kind = k;
+  return it;
+}
+Item *newNum(const char *n, int v)
+{
+  Item *it = mk(n, K_NUM);
+  it->v = it->defv = v;
+  it->hasDef = true;
+  return it;
+}
+Item *newSw(const char *n, bool on)
+{
+  Item *it = mk(n, K_SWITCH);
+  it->on = on;
+  it->hasDef = true;
+  it->defv = on ? 1 : 0;
+  if (g_nswsprings + 2 <= CAP_SWITCH_SPRINGS)
+  {
+    it->a = &g_switchSprings[g_nswsprings++];
+    it->b = &g_switchSprings[g_nswsprings++];
+  }
+  else
+  {
+    it->a = it->b = &g_switchSprings[CAP_SWITCH_SPRINGS - 1]; // 容量保护，避免越界写
+  }
+  *it->a = Spring(on ? 1.f : 0.f, MOVE, BOUNCY);
+  *it->b = Spring(on ? 1.f : 0.f, MOVE, BOUNCY);
+  return it;
+}
+Item *newOpts(const char *n, const char **opts, int cnt)
+{
+  Item *it = mk(n, K_OPTS);
+  cnt = clampi(cnt, 0, 3); // opts 固定 3 槽，公共 API 传入越界值会踩坏相邻字段
+  it->optc = cnt;
+  for (int i = 0; i < cnt; i++)
+    it->opts[i] = opts[i];
+  it->hasDef = true;
+  return it;
+}
+Item *newTime(const char *n, int h, int m)
+{
+  Item *it = mk(n, K_TIME);
+  it->time[0] = it->deftime[0] = h;
+  it->time[1] = it->deftime[1] = m;
+  return it;
+}
+Item *newGroup(const char *n, Item **sub, int cnt)
+{
+  Item *it = mk(n, K_GROUP);
+  it->sub = sub;
+  it->subCount = cnt;
+  return it;
+}
+Item *newDlg(const char *title, const char *body, int kind, const char *ok, const char *cancel)
+{
+  Item *it = mk(title, K_DIALOG);
+  it->info = body;
+  it->dlgKind = (uint8_t)kind;
+  it->btnOk = ok ? ok : "OK";
+  if (cancel)
+    it->btnCancel = cancel;
+  else if (kind == TACT_DLG_ASK)
+    it->btnCancel = "CANCEL"; // 询问默认两键；其余变体默认单键
+  return it;
+}
+void addLeaf(Item *it) { if (g_nleaves < CAP_LEAVES) g_leaves[g_nleaves++] = it; }
+
+void resetAll()
+{
+  for (int k = 0; k < g_nleaves; k++)
+  {
+    Item *it = g_leaves[k];
+    if (it->kind == K_TIME)
+    {
+      it->time[0] = it->deftime[0];
+      it->time[1] = it->deftime[1];
+      continue;
+    }
+    if (!it->hasDef)
+      continue;
+    if (it->kind == K_OPTS)
+      it->i = it->defi;
+    else if (it->kind == K_NUM)
+      it->v = it->defv;
+    else if (it->kind == K_SWITCH)
+      it->on = it->defv != 0;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 导航层级栈与层间滑动
+// ---------------------------------------------------------------------------
+void startNest(int dir, int other)
+{
+  for (int r = 0; r < 4; r++)
+  {
+    nestRows[r].x = 0.f;
+    nestRows[r].v = 0.f;
+  }
+  nestDir = dir;
+  nestOther = other;
+  nestFlying = true;
+}
+
+// 某一行在层间滑动里当前的水平位移。mode>0 是进来的那层，mode<0 是出去的那层。
+float nestDx(int row, int mode)
+{
+  if (mode == 0)
+    return 0.f;
+  const float q = nestRows[clampi(row, 0, 3)].x;
+  return mode > 0 ? (1.f - q) * 128.f * (float)nestDir : -q * 128.f * (float)nestDir;
+}
+
+bool pushLevel(Item **items, int count)
+{
+  if (g_depth + 1 >= LEVEL_MAX)
+    return false;
+  Level &n = g_levels[++g_depth];
+  n.items = items;
+  n.count = count;
+  n.sel = 0;
+  n.cam = Spring(0, SCROLL_RESP, SCROLL_DAMP);
+  return true;
+}
+
+void popLevel()
+{
+  if (g_depth > 0)
+    --g_depth;
+}
+
+// ---------------------------------------------------------------------------
+// 动态字符串辅助（JS 里的字符串拼接）
+// ---------------------------------------------------------------------------
+// 轮转缓冲 scratch<Id,N> 模板见 tact_internal.h（引擎与应用侧共用）。
+const char *msg2(const char *a, const char *b)
+{
+  char *p = scratch<ScratchId::MSG2, 32>();
+  snprintf(p, 32, "%s%s", a, b);
+  return p;
+}
+const char *intStr(int v)
+{
+  char *p = scratch<ScratchId::INTSTR, 12>();
+  snprintf(p, 12, "%d", v);
+  return p;
+}
+const char *pad2(int v)
+{
+  char *p = scratch<ScratchId::PAD2, 4>();
+  snprintf(p, 4, "%02d", v);
+  return p;
+}
+const char *charStr(char c)
+{
+  char *p = scratch<ScratchId::CHARSTR, 2>();
+  p[0] = c;
+  p[1] = 0;
+  return p;
+}
+const char *clockText(const int t[2])
+{
+  char *p = scratch<ScratchId::CLOCKTEXT, 16>();
+  snprintf(p, 16, "%02d:%02d", t[0], t[1]);
+  return p;
+}
+
+// 数值面板 / 主页大数字共用的滚动槽位更新：逐字符比较，只有变化的位滚动。
+// 两者字段完全相同（同一个 Slot 类型），用模板统一循环体；取字符方式由 charAt 决定
+// （数值面板从低位反向取，主页温度从左到右），两个调用点的顺序和赋值不变。
+template <class SlotT, int N, class GetChar>
+static void setSlotChars(SlotT (&o)[N], int dir, GetChar charAt)
+{
+  for (int i = 0; i < N; i++)
+  {
+    const char c = charAt(i);
+    SlotT &s = o[i];
+    if (!dir)
+    {
+      s.now = s.old = c;
+      s.s.x = s.s.v = 0;
+    }
+    else if (c != s.now)
+    {
+      s.old = s.now;
+      s.now = c;
+      s.dir = dir;
+      s.s.x = (float)dir;
+      s.s.v = 0;
+    }
+  }
+}
+
+void setDigits(int v, int dir)
+{
+  char str[8];
+  snprintf(str, sizeof(str), "%d", v);
+  const int len = (int)strlen(str);
+  setSlotChars(slots, dir, [&](int p) { return p < len ? str[len - 1 - p] : ' '; });
+}
+
+// 主页温度采样更新：逐字符比较，变化的位滚动。dir 由采样升降决定。
+// 温度字符串来自应用侧（TACT_APP.temp），槽位机制本身是通用的。
+void setHomeTemp(int dir)
+{
+  const char *s = TACT_APP.temp();
+  setSlotChars(hslots, dir, [&](int i) { return s[i] ? s[i] : ' '; });
+}
+
+// ---------------------------------------------------------------------------
+// 页面描述表
+// ---------------------------------------------------------------------------
+static void leaveList();
+
+static R anchorBoot(Item *) { return clockT < .25f ? makeR(63, 31, 2, 2) : makeR(14, 31, 100, 2); }
+static R anchorSleep(Item *) { return clockT < .22f ? makeR(14, 31, 100, 2) : makeR(63, 31, 2, 2); }
+static R anchorHome(Item *) { return makeR(8, 55, 70, 3); }
+static R anchorIcons(Item *) { return makeR((float)(2 + (pick % 4) * 32), 15.f, 28.f, 26.f); }
+static R anchorListAt(const Level &L, Item *it)
+{
+  return makeR(1, L.sel * 16.f - L.cam.t + 1.f, width(it->n) + 12.f, 13.f);
+}
+static R anchorList(Item *it) { return anchorListAt(lvl(), it); }
+static R anchorPanel(Item *) { return makeR(2, 2, 122, 58); }
+static R anchorDialog(Item *it)
+{
+  // 与 dlgBody 按钮框同步：卡片 y=6 + 32 = 38。
+  if (!it->btnCancel)
+    return makeR(40, 38, 48, 15); // 单键居中
+  return makeR((float)choice == 0 ? 14.f : 70.f, 38.f, choice == 0 ? 48.f : 44.f, 15.f);
+}
+static R anchorWidget(Item *) { return TACT_APP.widgetAnchor(g_widget); }
+
+// 顺序必须与 Screen 枚举一致（SC_BOOT ... SC_SLEEP）。
+// parent 把原来 goBack() 里写死的上级关系变成数据；onLeave 承载离开页面的
+// 副作用（列表页要把当前卡片位置作为缩放起点）。SC_CHART 的上级取决于
+// chartFromMenu，仍在 goBack() 里特判。
+extern const PageDesc PAGES[] = {
+    {anchorBoot, 0, MOVE, SC_COUNT, 0},                                                    // SC_BOOT
+    {anchorHome, 0, MOVE, SC_COUNT, 0},                                                    // SC_HOME
+    {anchorWidget, 0, MOVE, SC_HOME, 0},                                                   // SC_CHART
+    {anchorIcons, PG_SLIDE, MOVE, SC_HOME, 0},                                             // SC_ICONS
+    {anchorList, PG_SUB | PG_SLIDE, MOVE, SC_ICONS, leaveList},                            // SC_LIST
+    {anchorPanel, PG_SUB | PG_SLIDE | PG_EXPAND | PG_NOFILL, SLOW, SC_LIST, 0},            // SC_PANEL
+    {anchorDialog, PG_SUB | PG_SLIDE | PG_DIALOG, MOVE, SC_LIST, 0},                       // SC_DIALOG
+    {anchorPanel, PG_SUB | PG_SLIDE | PG_EXPAND | PG_NOFILL, SLOW, SC_LIST, 0},            // SC_TIME
+    {anchorSleep, 0, MOVE, SC_COUNT, 0},                                                   // SC_SLEEP
+};
+static_assert(sizeof(PAGES) / sizeof(PAGES[0]) == SC_COUNT, "PAGES 必须覆盖全部 Screen");
+
+// 从列表页退回图标页：把当前卡片位置作为缩放起点，避免先闪一下再归位。
+static void leaveList()
+{
+  subRect = focusRect();
+  snapFocus = true;
+}
+
+} // namespace tacti

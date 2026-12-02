@@ -1,0 +1,8 @@
+{
+  "name": "TactUI_Arduino",
+  "version": "1.0.0",
+  "description": "TactUI 的 ESP32-C3 / SSD1306 Arduino 平台层：raw Wire 异步刷屏流水线、按键消抖、tact::begin/tick/setInput 便捷 API。需配合 TactUI 内核与应用侧 TactApp 内容使用。",
+  "keywords": "esp32-c3, ssd1306, oled, i2c, arduino",
+  "frameworks": "arduino",
+  "platforms": "espressif32"
+}

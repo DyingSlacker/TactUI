@@ -1,0 +1,281 @@
+# TactUI 库使用文档
+
+128×64 单色 OLED 的弹簧动效 UI 库。四个按键（UP/DOWN/OK/BACK）驱动主页、
+图标菜单、嵌套列表、数值/选项/时间面板、对话框、通知卡片与多屏纯显示小组件；
+全部动画由传入的 `dt` 积分，内核不读墙上时钟、不碰硬件、不用堆。
+
+| 库 | 内容 | 依赖 |
+| --- | --- | --- |
+| `lib/TactUI` | 硬件无关内核：弹簧、像素原语、卡片/toast、导航、转场、模型构造器 | 仅 C++ 标准库 |
+| `lib/TactUI_Arduino` | ESP32-C3 平台层：`tact::begin/tick/setInput`、SSD1306 异步刷屏、按键消抖 | Arduino + espressif32 |
+
+换项目 = 换一份应用内容文件（见 §5），引擎不动。设计哲学、工程结构与自检基线见
+[README.md](README.md)，像素基线变更历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 1. 快速开始
+
+把两个库目录放进项目的 `lib/`，PlatformIO LDF 自动发现，无需 `lib_deps`。
+
+```cpp
+#include "tact.h"                      // 一个头文件拿到全部便捷 API
+void setup() { Serial.begin(115200); tact::begin(); tact_ui_init(); }
+void loop()  { tact::tick(); }
+```
+
+默认即参考接线（SDA=8 / SCL=9 / 1 MHz / 0x3C，UP=3 / DOWN=4 / OK=5 / BACK=6，
+低有效 + 内部上拉），跑起完整 demo UI。`tact::begin()` 必须在 `tact_ui_init()`
+之前；`tact::tick()` 内部完成真实 dt、按键轮询、update/draw/present、脏页差分送屏。
+
+完整 demo 内容（菜单树/页面/数据）在 `src/demo_app.cpp`，它定义了引擎需要的
+`const TactApp TACT_APP` 函数表。自建应用时复制该文件、按 §5 替换内容即可，
+引擎和平台层不用动。
+
+## 2. 硬件配置（`tact::Config`）
+
+```cpp
+tact::Config cfg;
+cfg.sda = 4; cfg.scl = 5; cfg.i2cClock = 400000UL; cfg.oledAddr = 0x3C;
+cfg.pinUp = 10; cfg.pinDown = 11; cfg.pinOk = 12; cfg.pinBack = 13;
+tact::begin(cfg);
+```
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `sda` / `scl` | 8 / 9 | I2C 引脚（可被 build_flags 的 `TACT_OLED_SDA/SCL` 改默认） |
+| `i2cClock` | 1000000 | I2C 时钟（`TACT_I2C_CLOCK` 同上） |
+| `oledAddr` | 0x3C | SSD1306 地址 |
+| `pinUp/Down/Ok/Back` | 3/4/5/6 | 按键 GPIO，低有效 + 内部上拉；**设 -1 禁用该键**，改由 `setInput` 注入 |
+
+`tact::begin()` 可重复调用：先拆旧刷屏流水线再按新配置重新初始化。
+兼容入口 `tact_port_begin()/tact_port_tick()` 等价于默认配置的 `begin()/tick()`。
+
+## 3. 自定义输入（`tact::setInput`）
+
+注册的回调每帧在 GPIO 按键轮询的同一位置被调用，在其中注入按键沿即可；
+消抖/长按逻辑由调用方负责。可与 GPIO 按键并存，也可把按键引脚全设 -1 完全替代。
+传 `nullptr` 取消注册。
+
+```cpp
+void encoderPoll() {
+  int d = readEncoder();                              // 自己的编码器读取
+  if (d > 0) { tact_key_down(TACT_DOWN); tact_key_up(TACT_DOWN); }
+  if (d < 0) { tact_key_down(TACT_UP);   tact_key_up(TACT_UP); }
+  if (buttonPressed()) { tact_key_down(TACT_OK); tact_key_up(TACT_OK); }
+}
+// setup()：tact::begin(cfg); tact::setInput(encoderPoll); tact_ui_init();
+```
+
+**按键语义**（注入沿即自动获得）：
+
+| 键 | 生效沿 | 行为 |
+| --- | --- | --- |
+| UP / DOWN | 按下沿 | 导航，按住自动连发（先慢后快） |
+| OK / BACK | 松开沿 | 确认 / 返回（支持长按判定） |
+| BACK 长按（主页） | 按住 >0.7 s | 睡眠 |
+| OK 长按（K_HOLD 行） | 按住充能满 | 恢复出厂（`resetAll`） |
+
+## 4. 菜单模型（`tact_model.h`）
+
+公共构造器从静态池分配，**只能在 `buildModel` 钩子内调用**：
+
+```cpp
+tact::Item *bright = tact::num("BRIGHTNESS", 80);
+tact::Item *inv    = tact::sw("INVERT", false);
+tact::Item *sub[]  = { bright, inv };
+tact::Item *disp   = tact::group("DISPLAY", sub, 2);
+tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，弹簧才跟随
+```
+
+| 构造器 | 类型 | 交互 |
+| --- | --- | --- |
+| `item(n, k)` | 任意 | 通用入口 |
+| `num(n, v)` | `K_NUM` | 数值面板，0..100、步进 5 |
+| `sw(n, on)` | `K_SWITCH` | 开关 + 通知 |
+| `opts(n, options, cnt)` | `K_OPTS` | 选项滚轮，**最多 3 项**（越界自动夹住） |
+| `time(n, h, m)` | `K_TIME` | 时/分两段调整 |
+| `group(n, sub, cnt)` | `K_GROUP` | 进入子列表（嵌套最多 4 层） |
+| `dialog(title, body, kind, ok=0, cancel=0)` | `K_DIALOG` | 确认对话框（变体见下） |
+| `leaf(it)` | — | 登记叶子（重置时按默认值复位） |
+
+其余类型用 `item()`：`K_HOLD` 长按恢复出厂、`K_SYNC` 加载框（结束调 `syncDone`）、
+`K_INFO` 弹通知（文案取 `it->info`，图标取 `it->icon`）、`K_OFF` 睡眠、
+`K_CHART` 缩放进入小组件第 0 屏。
+
+**对话框变体**（`dialog()` 的 `kind` 取 `TactDlgKind`，见 `tact_ui.h`）：
+
+| kind | 图标（动画划出） | 默认按钮 |
+| --- | --- | --- |
+| `TACT_DLG_ASK` | 问号 | 两键 `[CANCEL, OK]` |
+| `TACT_DLG_DONE` | 对勾 | 单键 `OK` |
+| `TACT_DLG_WARN` | 1px 空心三角 | 单键 `OK` |
+| `TACT_DLG_ERROR` | 叉 | 单键 `OK` |
+
+"标题"就是 `title`（同时作为列表行名）；`body` 是分隔线下的正文。
+`ok` 为空按 `"OK"`，`cancel` 为空时 ASK 给 `"CANCEL"`、其它变体为单键。
+引擎统一排版（图标槽 + 标题 + 分隔线 + 正文 + 按钮），确认结果经
+`TactApp.dlgResult(it, choice)` 回调（左键 0、右键 1；BACK 取消不回调）。
+需要完全自定义内容时再填 `TactApp.dlgContent`（非空即接管）。
+
+`Item` 常用字段：`n` 名称、`info` 提示文案/对话框正文、`icon` 通知图标
+（`TactToastIcon`，仅 `K_INFO` 生效，见 §7）、`v` 数值、`on` 开关态、
+`sub/subCount` 子表、`dlgKind` 对话框变体、`btnOk/btnCancel` 按钮标签。
+`resetAll`（长按 RESET / ERASE 对话框）按 `defv/deftime/defi` 复位。
+
+**容量**（静态分配，超限有编译期断言 + 运行期保护）：根图标固定 8 个
+（`g_root[8]`，两屏 × 4）、菜单项池 40、叶子 30、开关弹簧 16、通用弹簧 72、
+嵌套 4 层。
+
+## 5. 内容接缝（`TactApp`）
+
+引擎不含任何具体内容，每帧经应用侧定义的 `const tacti::TactApp TACT_APP`
+函数指针表读取。**字段顺序必须与 `tact_app.h` 一致**。完整自定义应用包含
+`tact_internal.h`（与 `src/demo_app.cpp` 相同），即可使用绘制原语、`g_root`、
+`say()` 与共享状态；只用默认 demo 内容则无需接触它。
+
+| 组 | 钩子 | 职责 |
+| --- | --- | --- |
+| 模型 | `buildModel()` | 调构造器搭菜单树、填 `g_root[0..7]`、`leaf()` 登记 |
+| | `init()` | 冷启动数据复位（每次 `tact_ui_init` 调用） |
+| 设置 | `motion()` / `brightness()` | 0..100：全局动效速度 / 送屏对比度 |
+| | `invert()` / `calm()` | 送屏反相 / 临界阻尼（关回弹） |
+| | `autoSleep()` | 空闲 40 s 自动睡眠 |
+| | `iconOn(n)` | 第 n 个图标的开关态 |
+| 页面 | `drawHome(density)` | 主页内容 |
+| | `drawIcon(n, x, y, t, on)` | 第 n 个图标画笔，`t` 为 0..1 动效进度 |
+| 小组件 | `widgetCount()` / `drawWidget(i, density)` / `widgetAnchor(i)` | 见 §6 |
+| 数据 | `dataTick(dt)` | 每帧推进应用数据 |
+| | `temp()` | 主页大数字字符串（4 个滚动槽位，如 "24.6"） |
+| 浮窗 | `dlgContent(x, y)` / `loadContent(x, y)` | 对话框（可空：非空接管内容）/ SYNC 加载框内容（x,y 为内容原点） |
+| | `dlgResult(it, choice)` | 对话框确认回调（左键 0 / 右键 1；BACK 取消不调用） |
+| | `syncDone()` | 加载结束提示（通常调 `sayFrom/say`） |
+
+设置类钩子直接返回自己菜单项的值即可（demo：`return g_motion->v;`）。
+
+**应用骨架**：
+
+```cpp
+#include "tact_internal.h"
+namespace tacti {
+static void buildModel() { g_nitems = g_nleaves = g_nswsprings = 0; /* 构造 + g_root + leaf */ }
+static void appInit()    { /* 数据冷启动 */ }
+// ... 其余钩子 ...
+const TactApp TACT_APP = {
+    buildModel, appInit,
+    appMotion, appBrightness, appInvert, appCalm, appAutoSleep, appIconOn,
+    drawHome, drawIcon,
+    appWidgetCount, appDrawWidget, appWidgetAnchor,
+    appDataTick, temp,
+    0, loadContent, appSyncDone, appDlgResult, // dlgContent 传 0 = 引擎通用对话框布局
+};
+} // namespace tacti
+```
+
+**绘制原语速查**（坐标 float，内部取整；mode：0 清除 / 1 置位 / 2 异或）：
+
+| 原语 | 说明 |
+| --- | --- |
+| `px(x, y, mode)` | 单像素 |
+| `rect(x, y, w, h, mode=1, density=1)` | 填充矩形；density 为淡入淡出密度 |
+| `frameRect(x, y, w, h)` | 描边矩形 |
+| `text(s, x, y, k=1, mode=1, density=1)` | 5×7 字体，k 为整数倍缩放 |
+| `width(s, k=1)` | 文本像素宽 |
+| `shadow(x, y, w, h)` / `dim()` | 卡片阴影 / 全屏压暗 |
+| `place(ax, ay, r)` | 缩放转场的内容坐标位移（写 DX/DY） |
+
+整页滑动走 `SLIDE_Y`（不被 `place()` 清零）；裁剪用 `clipL/clipR/clipTop/clipBottom`。
+内部通知用 `say(text, icon=TACT_TOAST_NONE)`；线程安全入口见 §7。
+
+## 6. 多屏纯显示小组件
+
+主页往下翻是任意多屏纯显示页（曲线、仪表盘、电量……），只需三个钩子：
+
+```cpp
+int  myCount()              { return 2; }
+void myDraw(int i, float d) { i == 0 ? drawChart() : drawPower(d); }
+R    myAnchor(int i)        { return i == 0 ? makeR(117, lastY() - 2.f, 5, 5)
+                                           : makeR(100, 32, 6, 12); }
+```
+
+- **导航**：主页 DOWN 进最近访问的一屏；屏间 DOWN/UP 逐屏翻，边界夹住 + 边缘轻推；
+  第一屏 UP/OK/BACK 回主页。菜单 `K_CHART` 的缩放转场固定落第 0 屏。
+- **转场**：主页⇄小组件与屏间翻页都是整页上下对滑（同款归一化弹簧手感）；
+  滑动期间冻结上下导航，OK/BACK 不冻结。
+- **焦点**：每屏必须给 `widgetAnchor(i)`——全局光标卡片附着其上，翻页时四边弹簧
+  从旧屏锚点飞到新屏锚点。`density` 传给 `text/rect` 即可参与淡入淡出。
+
+`widgetCount()=1` 时机制完全退化为原单页曲线，像素逐位不变。
+
+## 7. 通知与多线程
+
+```cpp
+tact_notify("SYNCED", TACT_TOAST_CHECK); // 任意任务调用；第二参数是图标编号
+```
+
+第二参数为 `TactToastIcon` 枚举（`tact_ui.h`），0/1 与旧布尔兼容（`true`=对勾）：
+
+| 值 | 图标 | 动画 |
+| --- | --- | --- |
+| `TACT_TOAST_NONE`(0) | 无 | — |
+| `TACT_TOAST_CHECK`(1) | 对勾 | 7 段折线逐笔划出 |
+| `TACT_TOAST_CROSS`(2) | 叉 | 两条对角线先后划出 |
+| `TACT_TOAST_WARN`(3) | 警告 | 空心三角轮廓 + 感叹号 |
+| `TACT_TOAST_PARTY`(4) | 烟花 | 8 方向粒子迸发 + 拖尾 |
+
+所有图标共用同一条笔划弹簧：卡片展开到 80% 后起划、关闭时反向擦除，占文字
+左侧 11px 槽位；越界编号按 NONE 处理。菜单项也可带图标：`K_INFO` 设
+`it->icon = TACT_TOAST_PARTY;`，OK 即弹对应动画（demo 的 SYSTEM → TOAST
+组就是四个这样的选项）。
+
+文本复制入内部队列（4 条，逐条显示），截断到 47 字节；队列满返回 0 不阻塞。
+**不要在 ISR 中调用**。多线程集成时重写弱钩子 `tact_crit_enter()/tact_crit_exit()`
+保护队列（ESP32-C3 平台层已重写为 FreeRTOS 临界区）；单任务无需理会。
+
+## 8. 内核 API 与移植契约
+
+内核（`lib/TactUI`）不依赖 Arduino，公共 API 只有下面几个全局函数（`tact_ui.h`）：
+
+| 函数 | 作用 |
+| --- | --- |
+| `tact_ui_init()` | 冷启动：初始化模型、弹簧、采样缓冲；可重复调用（等价冷启动） |
+| `tact_key_down(k)` / `tact_key_up(k)` | 按键按下/松开沿；越界键忽略，确认/返回在松开沿生效 |
+| `tact_update(dt)` | 按真实秒数推进动画，`dt` 截断到 `[0, 33ms]` |
+| `tact_draw()` | 重画内部帧缓冲（每像素 1 字节） |
+| `tact_present(out, contrast)` | 打包成 1bpp page 布局的 `TACT_UI_FB_BYTES` 字节，并输出对比度 |
+| `tact_notify(text, icon)` | 线程安全地排队一条外部通知 toast，由 `tact_update()` 逐个显示 |
+
+固定调用顺序 `update → draw → present`；内核不读墙上时钟，同一按键脚本 + 固定
+`dt` 在任何平台逐帧像素一致。平台层只需实现这个契约：
+
+```cpp
+tact_ui_init();                          // 冷启动，可重复调用
+for (;;) {
+  // 扫描输入，注入 tact_key_down()/tact_key_up() 沿（消抖自理）
+  tact_update(dt_seconds);               // 内部截断到 [0, 0.033]，调用频率不限
+  tact_draw();                           // 重画内部帧缓冲
+  int contrast;
+  uint8_t buf[TACT_UI_FB_BYTES];
+  tact_present(buf, &contrast);          // 打包 + 对比度（亮度/闲置变暗）
+  // 把 buf 送屏：U8g2 全缓冲格式，8 页 × 128 字节，每字节 8 行、LSB 在上
+}
+```
+
+顺序固定 update → draw → present。`TactUI_Arduino` 只适配 ESP32-C3 + SSD1306
+（raw Wire 1 MHz、异步刷屏流水线、失败自动降级同步），其它平台照契约自写即可。
+
+## 9. 确定性与自检
+
+内核不读墙上时钟、全静态分配，同一按键脚本 + 固定 dt 在任何平台上逐帧像素一致。
+`-DTACT_SELFTEST=1`（`env:selftest`）编译**五段互相独立**的脚本化自检，逐帧对
+送屏缓冲做 FNV-1a 哈希送串口：
+
+| 脚本 | 输出 | 覆盖 |
+| --- | --- | --- |
+| 冻结脚本 `runSelftest()` | `SEG` / `ALL` / `TAIL` / `LEVELS` | 主流程回归门（**已冻结，不要改**） |
+| 特征脚本 `runFeatureScript()` | `FSEG` / `FALL` / `NEST` / `SWITCH` | 嵌套列表、层间滑动、选中行开关 |
+| 小组件脚本 `runWidgetScript()` | `WSEG` / `WALL` / `WIDGET` | 多屏翻页（临时切 4 屏） |
+| toast 图标脚本 `runToastIconScript()` | `TSEG` / `TALL` / `TOAST` | 四种图标 + 外部通知路径 |
+| 对话框脚本 `runDialogScript()` | `DSEG` / `DALL` / `DIALOG` | 四种对话框变体 |
+
+当前基线与比对规则见 [README.md](README.md)“像素等价比对自检”，每次基线变更的
+明细见 [CHANGELOG.md](CHANGELOG.md)。加新功能时另写一段独立脚本验收，不要改冻结
+脚本。

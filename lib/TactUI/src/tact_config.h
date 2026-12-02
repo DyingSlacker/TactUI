@@ -1,0 +1,53 @@
+#pragma once
+
+//
+// 容量上限与手感常量。默认值即逐帧等价移植的现值，改这里会改变像素结果。
+// 手感常量被头文件里的内联函数/构造引用，必须外部链接（定义在 tact_state.cpp），
+// 否则每个编译单元各持一份内部链接副本，违反 ODR。
+//
+
+#include "tact_math.h"
+
+namespace tacti {
+
+extern const float FAST, MOVE, SLOW;
+extern const float POP, BOUNCY, SOFT;
+// 列表滚动：一格 16px。原来的 SLOW/SOFT 每格只过冲 0.45px（看不出弹性）；
+// 改成 .28 响应 + .55 阻尼，每格越过约 2px 再收回，16px 的步进才有一点弹。
+// CALM 仍由 integrateSprings 强制成临界阻尼，不会在这里额外判断。
+extern const float SCROLL_RESP, SCROLL_DAMP;
+extern const int SHADOW;
+
+#ifndef TACT_BOUNCE
+#define TACT_BOUNCE 1.0f
+#endif
+extern const float BOUNCE;
+
+// 容量上限集中声明：编译期断言保证模型构建不会越界，运行期写入再加一道保护，
+// 避免后续扩展菜单时悄悄踩坏相邻静态数据。
+const int CAP_ITEMS = 40;
+const int CAP_LEAVES = 30;
+const int CAP_SWITCH_SPRINGS = 16;
+const int CAP_SPRINGS = 72; // 实际注册 69 个（含 dlgTick、4 层导航 cam、4 个嵌套行与屏间滑动），留 3 个余量
+static_assert(CAP_ITEMS >= 30, "CAP_ITEMS 不足：菜单模型会越界");
+static_assert(CAP_LEAVES >= 21, "CAP_LEAVES 不足：扁平菜单会越界");
+static_assert(CAP_SWITCH_SPRINGS >= 10, "CAP_SWITCH_SPRINGS 不足：开关弹簧会越界");
+static_assert(CAP_SPRINGS >= 68, "CAP_SPRINGS 不足：弹簧注册表会越界");
+
+// 导航层级栈固定深度：不引入堆，也不破坏自检的确定性。
+const int LEVEL_MAX = 4;
+
+extern const int SEG[2];
+// 卡片绘制/让位门限（与 popup 的 .03 不是同一个门）。
+extern const float CARD_DRAW_MIN;
+// toast / 错误卡片的固定高度：普通 19px，ERROR 样式 35px。
+extern const float CARD_H, CARD_H_ERR;
+extern const float TOAST_HOLD;
+
+// SYNC 加载框几何。这三个数原来分散在四处（形变目标 14.5、接续 toast 15、
+// 内容绘制 36/14），不是同一个值也不是笔误：14.5 是弹簧目标，15 是加载结束后
+// 继续形变的起点，内容原点 14 让边框落在 15。统一命名后再改就有据可依。
+extern const R LOAD_BOX;
+extern const R LOAD_BOX_DONE;
+
+} // namespace tacti

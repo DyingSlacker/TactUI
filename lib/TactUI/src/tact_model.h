@@ -1,0 +1,80 @@
+#pragma once
+
+//
+// TactUI 公共菜单模型：Item / Kind 与构造器。
+// 应用侧只需 include 本头文件即可搭建菜单树，无需接触内核内部头文件。
+// 这些类型与构造器是引擎通用机制的公开门面：构造器实现仍在内核
+// （tact_menu.cpp），本文件只是把同一套机制暴露到 tact:: 命名空间。
+//
+// 用法（在应用的 buildModel 里构造菜单项，再填入根表）：
+//   tact::Item *bright = tact::num("BRIGHTNESS", 80);
+//   tact::Item *inv    = tact::sw("INVERT", false);
+//   tact::Item *sub[]  = { bright, inv };
+//   tact::Item *disp   = tact::group("DISPLAY", sub, 2);
+//   tact::leaf(bright); tact::leaf(inv);
+//
+// 门面名（num/sw/group/...）刻意区别于内核内部构造器（newNum/newSw/...），
+// 这样引擎内部以 Item/Kind 为实参的非限定调用不会经 ADL 撞上公共门面，
+// 内核代码因此无需任何改动。
+//
+
+#include <stdint.h>
+
+namespace tacti {
+struct Spring; // 内核弹簧类型（Item 的 a/b 指针指向它，应用侧无需访问）
+}
+
+namespace tact {
+
+// 菜单项类型（与内核 Kind 逐字一致）。
+enum Kind : uint8_t
+{
+  K_GROUP,
+  K_NUM,
+  K_SWITCH,
+  K_OPTS,
+  K_TIME,
+  K_HOLD,
+  K_DIALOG,
+  K_SYNC,
+  K_INFO,
+  K_OFF,
+  K_CHART
+};
+
+// 菜单项。字段含义与内核完全相同；a/b 是引擎内部弹簧指针，应用侧不必读写。
+struct Item
+{
+  const char *n;
+  const char *info = 0;
+  uint8_t icon = 0;   // K_INFO 弹 toast 时的图标动画（TactToastIcon，见 tact_ui.h）
+  uint8_t dlgKind = 0; // K_DIALOG 变体（TactDlgKind，见 tact_ui.h），决定图标与默认按钮
+  const char *btnOk = 0;     // K_DIALOG 确认键标签（单键时就是它；0 按 "OK"）
+  const char *btnCancel = 0; // K_DIALOG 取消键标签；0 = 单键对话框
+  Kind kind;
+  int v = 0, defv = 0;
+  bool hasDef = false;
+  bool on = false;
+  tacti::Spring *a = 0, *b = 0;
+  const char *opts[3] = {0, 0, 0};
+  int optc = 0, i = 0, defi = 0;
+  int time[2] = {0, 0};
+  int deftime[2] = {0, 0}; // K_TIME 的默认时分，resetAll 据此复位
+  Item **sub = 0;
+  int subCount = 0;
+};
+
+// 模型构造器（薄封装，转发内核实现）。从静态池分配，需在 buildModel 内调用。
+Item *item(const char *n, Kind k);
+Item *num(const char *n, int v);
+Item *sw(const char *n, bool on);
+Item *opts(const char *n, const char **options, int cnt);
+Item *time(const char *n, int h, int m);
+Item *group(const char *n, Item **sub, int cnt);
+// 对话框：标题 n、正文 body、变体 kind（TactDlgKind）、按钮标签。
+// ok 为空按 "OK"；cancel 为空时 ASK 默认 "CANCEL"（两键），其它变体为单键。
+Item *dialog(const char *title, const char *body, int kind, const char *ok = 0,
+             const char *cancel = 0);
+void leaf(Item *it);
+
+} // namespace tact

@@ -1,0 +1,113 @@
+//
+// 共享状态定义：原 tact_ui.cpp 匿名 namespace 里的全部跨模块静态数据，
+// 初值与原声明逐字一致。手感常量也在这里定义（extern 声明见 tact_config.h）。
+// 所有初值只依赖字面量/编译期常量，跨编译单元静态初始化顺序无关。
+//
+
+#include "tact_internal.h"
+
+namespace tacti {
+
+const float FAST = .18f, MOVE = .26f, SLOW = .40f;
+const float POP = .55f, BOUNCY = .68f, SOFT = .76f;
+const float SCROLL_RESP = .28f, SCROLL_DAMP = .55f;
+const int SHADOW = 2;
+const float BOUNCE = TACT_BOUNCE;
+
+const int SEG[2] = {18, 72};
+const float CARD_DRAW_MIN = .02f;
+const float CARD_H = 19.f, CARD_H_ERR = 35.f;
+const float TOAST_HOLD = 1.2f;
+const R LOAD_BOX = {36.f, 14.5f, 56.f, 35.f};
+const R LOAD_BOX_DONE = {36.f, 15.f, 56.f, 35.f};
+
+CardActor card;
+Spring fill(1, MOVE, 1), page(0, SLOW, SOFT), expand(0, .34f, .60f), show(0, SLOW, 1);
+Spring press(0, FAST, POP), toast(0, .32f, .68f), tick(0, SLOW, 1), nudge(0, FAST, POP);
+Spring dlgTick(0, SLOW, 1);
+Spring toastMix(0, .32f, .9f, 1.3f);
+Spring bar(0, MOVE, BOUNCY), grip(0, MOVE, POP), arrow(0, MOVE, POP), thumb(0, MOVE, BOUNCY), thumbShow(0, MOVE, 1);
+Spring pageRows[4];
+Spring wheel(0, .30f, .62f), dlg(0, .32f, .68f);
+Spring zoom(0, .32f, .9f), rowS[4], pageA(0, .20f, .7f);
+Spring ld(0, .32f, .68f), menu(0, .38f, .76f);
+Spring chartPos(0, .38f, .76f), shake(0, .20f, .25f);
+// 小组件屏间滑动：与 chartPos 同款归一化弹簧（0=旧屏，1=新屏就位）。
+Spring widgetPos(0, .38f, .76f);
+Spring segX(18, .28f, .7f), hop(0, .28f, .45f), knobs[3];
+Spring timeDigit(0, .22f, .42f);
+
+Slot slots[3];
+Slot hslots[4];
+
+Spring *g_springs[CAP_SPRINGS];
+int g_nsprings = 0;
+
+uint8_t fb[128 * 64];
+int clipL = 0, clipR = 128, clipTop = 0, clipBottom = 64;
+int DX = 0, DY = 0, SINK = 0;
+int SLIDE_Y = 0;
+
+const TactGlyph *g_glyphMap[128];
+
+Item *g_root[8];
+Item *g_leaves[CAP_LEAVES];
+int g_nleaves = 0;
+Spring g_switchSprings[CAP_SWITCH_SPRINGS];
+int g_nswsprings = 0;
+
+Level g_levels[LEVEL_MAX];
+int g_depth = 0;
+#if TACT_SELFTEST
+int g_dbgSelSwitch = 0, g_dbgSelDrawn = 0;
+#endif
+
+// 逐项拖尾：响应每行 +.03，下面的行比上面的晚一点到，形成一条尾部；
+// 阻尼 .74 让每行越过终点约 3~4px 再收回（上一版 .62 是 10px，过冲太大）。
+// 行间最大错开约 26px（上一版 35px），但过冲只有三分之一左右。
+Spring nestRows[4] = {Spring(1, .24f, .74f), Spring(1, .27f, .74f), Spring(1, .30f, .74f),
+                      Spring(1, .33f, .74f)};
+int nestDir = 1;
+int nestOther = -1;
+bool nestFlying = false;
+
+Screen screen = SC_BOOT;
+
+float clockT = 0.f, idle = 0.f, charge = 0.f;
+bool holding = false;
+char g_toastBuf[48] = {0};
+bool g_toastMorph = false;
+const char *toastText = g_toastBuf;
+float toastLeft = 0.f, scrollLeft = 0.f;
+uint8_t toastIcon = 0;
+R dlgFrom = {63, 31, 2, 2};
+const Item *dlgItem = 0; // 当前（或刚关闭）的对话框项：收尾动画期间 cur() 已回落，仍需它
+int choice = 0, seg = 0;
+float loading = 0.f;
+bool g_shownLoad = false;
+bool errLook = false;
+float spin = 0.f;
+bool chartFromMenu = false, snapFocus = false;
+int g_widget = 0, g_widgetFrom = 0;
+bool widgetFlying = false;
+int zoomPage = 0;
+R subRect = {1, 1, 2, 2};
+bool g_hasLastTarget = false;
+float lastTarget[4] = {0, 0, 0, 0};
+int pick = 0;
+float since = 1.f;
+bool g_Zactive = false;
+float Zx = 0.f, Zy = 0.f;
+float g_lastZoomT = 0.f;
+float g_pageE = 0.f;
+bool g_pageSub = false;
+
+ToastMsg g_tq[4];
+int g_tqH = 0, g_tqN = 0;
+float g_toastW = 0.f;
+
+KeyState g_keys[4];
+
+float g_powPos[257], g_powSize[257];
+
+} // namespace tacti
