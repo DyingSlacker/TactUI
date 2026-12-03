@@ -41,6 +41,11 @@ void rect(float x, float y, float w, float h, int mode, float density)
   if (x1 <= x0 || y1 <= y0)
     return;
 
+  // density<=0 时 threshold<=0，BAYER 值全 >=0，逐像素比较恒假、一个点都不画，
+  // 提前返回与跑完整个 Bayer 循环逐位等价（zoom 末段 density=0 走这里）。
+  if (density <= 0.f)
+    return;
+
   if (density >= 1.f)
   {
     for (int j = y0; j < y1; j++)
@@ -57,14 +62,21 @@ void rect(float x, float y, float w, float h, int mode, float density)
   {
     // 必须与 JS 的 `BAYER[...] >= density*16` 完全一致：保留小数阈值，
     // 不能先 (int) 截断，否则缩放填充阶段会少画/多画像素。
+    // 16 个 BAYER 值的浮点比较与像素坐标无关，提到循环外算一次成位掩码，
+    // 内层只做整数位测试——比较式逐字不变，求值从每像素降到每次调用 16 次。
+    // 掩码按 BAYER 值（0..15 的置换）置位，内层也按值查，下标/值不可混用。
     const float threshold = density * 16.f;
+    uint16_t mask = 0;
+    for (int k = 0; k < 16; k++)
+      if ((float)BAYER[k] < threshold)
+        mask |= (uint16_t)(1u << BAYER[k]);
     for (int j = y0; j < y1; j++)
     {
       uint8_t *p = fb + j * 128 + x0;
       const int bayerRow = (j & 3) * 4;
       for (int i = x0; i < x1; i++)
       {
-        if ((float)BAYER[bayerRow + (i & 3)] < threshold)
+        if (mask & (1u << BAYER[bayerRow + (i & 3)]))
           *p = mode == 2 ? (uint8_t)(*p ^ 1) : (uint8_t)mode;
         ++p;
       }
