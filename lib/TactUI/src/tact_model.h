@@ -76,6 +76,14 @@ struct Item
   // 用于选高度弹簧与引导条长度。普通行两者都为 0。
   Item *kidOf = 0;
   uint8_t kidIdx = 0;
+  // 单选组的“语义值”表（可空）。空 = 值就是组内下标（0 起）。
+  // 给了表之后 value(group) 返回的是表里的数：往组里插一项不会让已有存档
+  // 指到别的选项上。引擎只读它，不参与布局与绘制。
+  const int *vals = 0;
+  // 应用侧的稳定身份（NVS key、枚举名之类）。引擎完全不碰它。
+  // it->n 是显示文案，改文案就把存储 key 弄坏了；user 才是身份。
+  // 构造后自己挂：g_theme->user = "theme";
+  const void *user = 0;
 };
 
 // 模型构造器（薄封装，转发内核实现）。从静态池分配，需在 buildModel 内调用。
@@ -92,6 +100,10 @@ Item *acc(const char *n, Item **sub, int cnt);
 Item *check(const char *n, bool on);
 // 单选行：圆环面。放进 acc() 后自动成为单选组（互斥）；单独放时只表示“被选中”。
 Item *radio(const char *n, bool on);
+// 带语义值的版本：vals[i] 是第 i 项的“值”（落盘/上报用这个，不用下标）。
+// 这个重载与上一个只差一张值表，位置在 labels 之后，避免与 cnt 混淆。
+Item *radioGroup(const char *n, Item **sub, const char **labels, const int *vals, int cnt,
+                 int defIdx);
 // 单选组：一次建好 cnt 个 radio + 父项，并自动把子项登记进叶子表（不会忘 leaf）。
 // sub 是调用方提供的 cnt 元素数组；labels 是各项文字；defIdx 是默认选中项（0 起）。
 // 注意：**子项仍要按展开组约定紧跟父项放进 items 数组**——展开组的行模型按
@@ -102,6 +114,13 @@ Item *radioGroup(const char *n, Item **sub, const char **labels, int cnt, int de
 Item *dialog(const char *title, const char *body, int kind, const char *ok = 0,
              const char *cancel = 0);
 void leaf(Item *it);
+// 把 it（展开组连同全部子项、按正确顺序）追加到 arr 的第 n 格起，返回新的长度：
+//   int n = 0;
+//   n = tact::put(g_sub, n, bright);
+//   n = tact::put(g_sub, n, theme);   // 父项 + 3 个子项，一次摆好
+// “子项必须紧跟父项”这条布局约束从此由这里代管，应用侧不用再手抄循环。
+// 目标数组必须留够 (1 + 子项数) 格，这里不做越界检查。
+int put(Item **arr, int n, Item *it);
 
 // ---------------------------------------------------------------------------
 // 写入门面：程序改值。
@@ -127,6 +146,24 @@ bool setNumQuiet(Item *it, int v);
 bool setOptQuiet(Item *it, int i);
 bool setIndexQuiet(Item *group, int i);
 void restoreDone();
+
+// ---------------------------------------------------------------------------
+// 统一值访问器：所有“有值”的控件用同一对函数，应用侧不必按 kind 分支。
+//
+//   value(it)         开关/复选 → 0/1；单选子项 → 它的语义值；
+//                     单选组 → 当前选中项的值；数值 → v；选项 → 下标；
+//                     时间 → 小时*60+分钟；复选组 → 已勾数量。
+//   setValue(it, v)   单选**组**按语义值选（表里没有就返回 false，不猜）；
+//                     单选**子项** v != 0 即选中；其余按上面的规则写回。
+//                     返回 true = 值真的变了（已回调）。
+//
+// 两条不变量（应用可以依赖）：
+//   1. value(组) == value(当前选中的那个子项)；
+//   2. setValue(x, value(x)) 恒为 false（不会因为“读出来再写回去”而多一次回调）。
+// 有了这一对，存档只剩一行：save(it->user, tact::value(it))。
+int value(const Item *it);
+bool setValue(Item *it, int v);
+bool setValueQuiet(Item *it, int v);
 
 // 单选组当前选中下标（0 起），-1 = 未选中。等价于引擎内部的 accSel()。
 int getIndex(const Item *group);

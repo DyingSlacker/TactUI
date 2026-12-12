@@ -55,23 +55,23 @@ static void buildModel()
   Item *mode = newOpts("MODE", modeOpts, 3);
   // 单选组：与 ALERTS 同一套展开机制，只是子项互斥（选中一项其余清零）。
   // radioGroup 一次建好 3 个圆环行 + 父项，并自动进叶子表（不用逐个 addLeaf）；
-  // 子项仍要按展开组约定紧跟父项放进同一个 items 数组（4..6）。
+  // 值表是给落盘用的语义值（10/20/30）——以后往组里插一项，旧存档不会指错人。
   static Item *themeSub[3];
   static const char *themeNames[3] = {"DARK", "LIGHT", "AUTO"};
+  static const int themeVals[3] = {10, 20, 30};
   // 默认 LIGHT：第一行不是选中项，看得更清楚
-  g_theme = tact::radioGroup("THEME", themeSub, themeNames, 3, 1);
+  g_theme = tact::radioGroup("THEME", themeSub, themeNames, themeVals, 3, 1);
 
-  g_displaySub[0] = g_bright;
-  g_displaySub[1] = invert;
-  g_displaySub[2] = mode;
-  g_displaySub[3] = g_theme;
-  for (int i = 0; i < 3; i++)
-    g_displaySub[4 + i] = themeSub[i];
+  // put() 负责“父项 + 全部子项按顺序摆好”：子项必须紧跟父项这条布局约束
+  // 由构造器代管，应用侧不再手抄下标（漏抄一段就是整组展开错位）。
+  int dn = 0;
+  dn = tact::put(g_displaySub, dn, g_bright);
+  dn = tact::put(g_displaySub, dn, invert);
+  dn = tact::put(g_displaySub, dn, mode);
+  dn = tact::put(g_displaySub, dn, g_theme);
 
   g_volume = newNum("VOLUME", 45);
   Item *keyTone = newSw("KEY TONE", true);
-  g_soundSub[0] = g_volume;
-  g_soundSub[1] = keyTone;
   // ALERTS：可展开的复选组（参考稿 SOUND 菜单里的同名控件）。子项必须紧跟父项
   // 放在同一个数组里——展开时按高度弹簧逐行从父行下方长出来，收起时高度归零、
   // 行直接跳过；父行右侧显示“已勾选/总数”，展开后光标落到第一个子项。
@@ -83,13 +83,16 @@ static void buildModel()
     alertSub[i] = newCheck(alertNames[i], alertDef[i]);
     addLeaf(alertSub[i]); // 进叶子表：a/b 弹簧才会跟随 on 变化
   }
-  g_soundSub[2] = newAcc("ALERTS", alertSub, 5);
-  for (int i = 0; i < 5; i++)
-    g_soundSub[3 + i] = alertSub[i];
-  // 复选组后面跟一行普通开关：子项必须紧贴父项（3..7），这一行接在第 8 格。
-  // 作用有二：一是按 demo 的样子验证“展开把后面的行顶下去”的滚动，
-  // 二是收起后列表尾巴不空，能看清组和普通行的行高是不是同一条基线。
-  g_vibrate = g_soundSub[8] = newSw("VIBRATE", false);
+  Item *alerts = newAcc("ALERTS", alertSub, 5);
+  // 复选组后面跟一行普通开关：一是按 demo 的样子验证“展开把后面的行顶下去”
+  // 的滚动，二是收起后列表尾巴不空，能看清组和普通行的行高是不是同一条基线。
+  g_vibrate = newSw("VIBRATE", false);
+
+  int sn = 0;
+  sn = tact::put(g_soundSub, sn, g_volume);
+  sn = tact::put(g_soundSub, sn, keyTone);
+  sn = tact::put(g_soundSub, sn, alerts); // 父项 + 5 个子项
+  sn = tact::put(g_soundSub, sn, g_vibrate);
 
   // 主菜单不再直接放开关：WIRELESS 改成子页面，真正的开关放进去。
   static Item *wirelessSub[1];
@@ -190,6 +193,13 @@ static void buildModel()
   addLeaf(samplesItem);
   addLeaf(logSw); // 嵌套层的开关也必须进表，否则 a/b 弹簧不会跟随 on 变化
   addLeaf(g_root[7]);
+
+  // 稳定身份：存档 key 用 user，不用 n。n 是屏上文案，改文案就把存储 key 弄坏了；
+  // 引擎完全不碰 user，它只是“这一项是谁”的标签。
+  g_bright->user = "bright";
+  invert->user = "invert";
+  g_theme->user = "theme";
+  g_vibrate->user = "vibrate";
 }
 
 // 冷启动数据复位：填充采样缓冲、初始化主页大数字、复位采样计数。
@@ -254,6 +264,9 @@ static void appDlgResult(const Item *it, int choice)
 // 本 demo 只累计次数，自检脚本用它证明“一次变化只回调一次”。
 static void appChanged(const Item *it)
 {
+  // 真机上这一段就够——所有控件同一张脸，不用按 kind 分支：
+  //   if (!it) { reloadAll(); return; }        // 整批复位 / 冷启动恢复收尾
+  //   saveSetting(it->user, tact::value(it));  // user 是构造时挂的稳定 key
   (void)it;
   g_changes++;
 }

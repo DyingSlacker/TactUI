@@ -23,6 +23,11 @@ Item *check(const char *n, bool on) { return tacti::newCheck(n, on); }
 Item *radio(const char *n, bool on) { return tacti::newRadio(n, on); }
 Item *radioGroup(const char *n, Item **sub, const char **labels, int cnt, int defIdx)
 {
+  return radioGroup(n, sub, labels, 0, cnt, defIdx); // 无值表：值就是下标
+}
+Item *radioGroup(const char *n, Item **sub, const char **labels, const int *vals, int cnt,
+                 int defIdx)
+{
   if (!sub || !labels)
   {
     tacti::g_modelFault |= tacti::MF_ACC;
@@ -35,7 +40,9 @@ Item *radioGroup(const char *n, Item **sub, const char **labels, int cnt, int de
     sub[i] = tacti::newRadio(labels[i], i == defIdx);
     tacti::addLeaf(sub[i]); // 跟随 on 的弹簧 + resetAll 复位，构造器代管不会忘
   }
-  return tacti::newAcc(n, sub, cnt);
+  Item *g = tacti::newAcc(n, sub, cnt);
+  g->vals = vals; // 语义值表：可为空（空 = 值就是组内下标）
+  return g;
 }
 Item *dialog(const char *title, const char *body, int kind, const char *ok, const char *cancel)
 {
@@ -54,6 +61,20 @@ bool setOptQuiet(Item *it, int i) { return tacti::setOpt(it, i, false); }
 bool setIndexQuiet(Item *g, int i) { return tacti::setIndex(g, i, false); }
 void restoreDone() { tacti::commit(0); }
 int getIndex(const Item *g) { return tacti::accSel(g); }
+int value(const Item *it) { return tacti::itemValue(it); }
+bool setValue(Item *it, int v) { return tacti::itemSetValue(it, v, true); }
+bool setValueQuiet(Item *it, int v) { return tacti::itemSetValue(it, v, false); }
+int put(Item **arr, int n, Item *it)
+{
+  if (!arr || !it)
+    return n;
+  arr[n++] = it;
+  // 只有展开组的子项在数组里与父项相邻；普通组的子项活在另一层，不能照抄。
+  if (it->kind == K_ACC)
+    for (int i = 0; i < it->subCount; i++)
+      arr[n++] = it->sub[i];
+  return n;
+}
 int modelFault() { return (int)tacti::g_modelFault; }
 
 } // namespace tact

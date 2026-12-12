@@ -291,6 +291,88 @@ bool setIndex(Item *g, int i, bool notify)
 }
 
 // ---------------------------------------------------------------------------
+// 统一值访问器：所有控件用同一对函数读写“当前值”，应用侧不再按 kind 分支。
+// 开关/复选 → 0/1；单选子项 → 语义值（组给了 vals 就用表里的，否则是下标）；
+// 单选组 → 当前选中项的值；数值 → v；选项 → 下标；时间 → 小时*60+分钟；
+// 复选组 → 已勾数量（只读：没有“把数量设成 3”这种语义，setValue 对它返回 false）。
+// 不变量：value(组) == value(当前选中的子项)；setValue(x, value(x)) 恒为 false。
+// ---------------------------------------------------------------------------
+int itemValue(const Item *it)
+{
+  if (!it)
+    return 0;
+  switch (it->kind)
+  {
+  case K_SWITCH:
+  case K_CHECK:
+    return it->on ? 1 : 0;
+  case K_RADIO:
+    // 子项：组里有值表就用表里的数，否则回落到组内下标（与 getIndex 同值）。
+    if (it->kidOf)
+      return it->kidOf->vals ? it->kidOf->vals[it->kidIdx] : (int)it->kidIdx;
+    return it->on ? 1 : 0;
+  case K_NUM:
+    return it->v;
+  case K_OPTS:
+    return it->i;
+  case K_TIME:
+    return it->time[0] * 60 + it->time[1];
+  case K_ACC:
+    if (accRadio(it))
+    {
+      const int s = accSel(it);
+      return s < 0 ? 0 : itemValue(it->sub[s]);
+    }
+    return accOns(it); // 复选组：读“已勾几项”
+  default:
+    return 0;
+  }
+}
+
+bool itemSetValue(Item *it, int v, bool notify)
+{
+  if (!it)
+    return false;
+  switch (it->kind)
+  {
+  case K_SWITCH:
+  case K_CHECK:
+  case K_RADIO:
+    // 单选子项：v 非 0 就是“选中我”（组不允许空，所以 v == 0 一律拒绝）。
+    return setOn(it, v != 0, notify);
+  case K_ACC:
+  {
+    // 单选组：按“值”定位到子项，互斥搬动与 setIndex 共用同一份实现。
+    if (!accRadio(it))
+      return false;
+    for (int i = 0; i < it->subCount; i++)
+      if (itemValue(it->sub[i]) == v)
+        return setIndex(it, i, notify);
+    return false; // 值不在表里：不猜、不改
+  }
+  case K_NUM:
+    return setNum(it, v, notify);
+  case K_OPTS:
+    return setOpt(it, v, notify);
+  case K_TIME:
+  {
+    if (v < 0 || v > 23 * 60 + 59)
+      return false;
+    const int h = v / 60, m = v % 60;
+    if (it->time[0] == h && it->time[1] == m)
+      return false;
+    it->time[0] = h;
+    it->time[1] = m;
+    if (notify)
+      commit(it);
+    return true;
+  }
+  default:
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 导航层级栈与层间滑动
 // ---------------------------------------------------------------------------
 void startNest(int dir, int other)

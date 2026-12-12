@@ -628,8 +628,9 @@ static void runRadioScript()
   tact_selftest_radio(st2);
   const int cbBase = st2[2]; // 前面脚本的两次真实选择
 
-  const bool w1 = tact::setIndex(th, 2); // LIGHT -> AUTO：真变化，回调一次
-  const bool w2 = tact::setIndex(th, 2); // 同一个值：返回 0、不回调
+  // 单选组按“语义值”选（DARK=10 / LIGHT=20 / AUTO=30），不是下标。
+  const bool w1 = tact::setValue(th, 30); // LIGHT -> AUTO：真变化，回调一次
+  const bool w2 = tact::setValue(th, 30); // 同一个值：返回 0、不回调
   const bool w3 = tact::setOn(inv, true); // 开关置真，回调一次
   const bool w4 = tact::setNum(br, 55);   // 数值面板同一条路（80 -> 55），回调一次
   // 静默批：只改模型，不回调（冷启动从 NVS 恢复就长这样）
@@ -643,13 +644,24 @@ static void runRadioScript()
   const int selEnd = tact::getIndex(th);
   const int fault = tact_selftest_model();
 
+  // 统一值访问器的两条不变量：组和子项读同一个数；读出来再写回去不算变化。
+  const int vSel = tact::value(th);              // 当前选中项的值：DARK -> 10
+  const int vKid = tact::value(th->sub[selEnd]); // 子项读到同一个数
+  const int vInv = tact::value(inv);             // false -> 0
+  const int vBr = tact::value(br);               // 55
+  const bool w5 = !tact::setValue(th, vSel) && !tact::setValue(br, vBr) &&
+                  !tact::setValue(inv, vInv); // 自反：一个都不许变
+  const bool w6 = !tact::setValue(th, 99); // 值不在表里：拒绝，且不回调
+
   // app 侧计数：2（脚本）+ w1 + w3 + w4 + restoreDone = 6
   const bool wok = w1 && !w2 && w3 && w4 && q1 && q2 &&
                    cbQuiet == cbBase + 3 && cbDone == cbQuiet + 1 &&
-                   selEnd == 0 && fault == 0 && tacti::tact_demo_changes() == 6;
-  Serial.printf("SET:%s(w=%d,%d,%d,%d,q=%d,%d,cb=%d,%d,%d,sel=%d,fault=%d,app=%d)\r\n",
+                   selEnd == 0 && fault == 0 &&
+                   vSel == 10 && vKid == 10 && vInv == 0 && vBr == 55 && w5 && w6 &&
+                   tacti::tact_demo_changes() == 6;
+  Serial.printf("SET:%s(w=%d,%d,%d,%d,q=%d,%d,cb=%d,%d,%d,sel=%d,v=%d,%d,%d,%d,fault=%d,app=%d)\r\n",
                 wok ? "OK" : "FAIL", w1, w2, w3, w4, q1, q2, cbBase, cbQuiet, cbDone,
-                selEnd, fault, tacti::tact_demo_changes());
+                selEnd, vSel, vKid, vInv, vBr, fault, tacti::tact_demo_changes());
 }
 
 static void runSelftest()

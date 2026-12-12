@@ -113,6 +113,7 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
 | `acc(n, sub, cnt)` | `K_ACC` | 展开式分组：子项在父行下方原地长出，**子项须紧跟父项放进同一 items 数组**；上限 5 项 |
 | `check(n, on)` | `K_CHECK` | 复选行（9×9 方框 + 中心实心块），切换不弹 toast |
 | `radio(n, on)` | `K_RADIO` | 单选行（9×9 圆环 + 圆心点）。放进 `acc()` 即成单选组：组内互斥、恒有且只有一项选中，父行计数显示“第几项/3”；按已选项不取消、不回调 |
+| `radioGroup(n, sub, labels, vals, cnt, defIdx)` | — | 带**语义值**的重载：`vals[i]` 是第 i 项的值（落盘/上报用这个，不用下标）。往组里插一项不会让旧存档指错人 |
 | `radioGroup(n, sub, labels, cnt, defIdx)` | — | 单选组快捷构造：一次建好 `cnt` 个 `radio()` + 父 `acc()`，并**自动** `leaf()` 各子项；`defIdx` 是默认选中项（越界/负数落到第一项）。`sub` 由调用方提供，子项仍须紧跟父项放进 items 数组 |
 | `dialog(title, body, kind, ok=0, cancel=0)` | `K_DIALOG` | 确认对话框（变体见下） |
 | `leaf(it)` | — | 登记叶子（重置时按默认值复位） |
@@ -208,7 +209,8 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
    整组字都在闪雪花、半截字还叠着麻点，比硬切脏得多（参考稿的
    `text(m.n, x+14+on, y+4+on, 1, 1)` 本来就没有这一层）。
 
-**容量**（静态分配）：根图标 `ROOT_COUNT` = 8（两屏 × 4）、菜单项池 56（实 48）、
+**容量**（静态分配）：根图标 `ROOT_COUNT` = 8（两屏 × 4）、菜单项池 56（实 48，
+`sizeof(Item)` = 108 B，其中 `vals`/`user` 各 4 B）、
 叶子 44（实 37）、开关弹簧 32（实 30）、通用弹簧 96（实注册 93，留 3）、嵌套 4 层、
 展开组子项 5。超限**不再静默**：构造器与 `addLeaf()` 溢出时置 `MF_*` 故障位，
 `tact::modelFault()` 非 0 就说明这棵菜单树已经和代码意图不一致了——以前是
@@ -301,6 +303,55 @@ tact::restoreDone();   // 一次 changed(nullptr)：应用重读全部设置
 
 返回值语义：`1` = 值真的变了（已回调）；`0` = 类型不符 / 越界 / 值没变。
 `setOn(radio 项, false)` 恒返回 0——单选组不允许空。
+
+### 统一值访问器：所有控件同一张脸
+
+按 `kind` 分支读写值是“应用私有框架”和“库”的分界线。`tact::value(it)` /
+`tact::setValue(it, v)` 把所有“有值”的控件收成一对函数：
+
+| 控件 | `value()` | `setValue()` |
+| --- | --- | --- |
+| 开关 / 复选 | 0 或 1 | `v != 0` 即置真 |
+| 单选**子项** | 它的语义值（组没给值表时是组内下标） | `v != 0` 即选中本项 |
+| 单选**组** | 当前选中项的值 | 按**语义值**选；表里没有就返回 0，不猜 |
+| 数值 | `v` | 夹到 `0..100` |
+| 选项 | 下标 | 下标，越界拒绝 |
+| 时间 | `小时*60 + 分钟` | 同一个编码 |
+| 复选组 | 已勾数量 | 不支持（“把数量设成 3”没有语义） |
+
+两条可依赖的不变量：
+
+1. `value(组) == value(当前选中的那个子项)`；
+2. `setValue(x, value(x))` 恒为 `0`——读出来再写回去不会多一次回调。
+
+于是“用户改了什么就存什么”只剩一行：
+
+```cpp
+static void appChanged(const Item *it)
+{
+  if (!it) { reloadAll(); return; }        // 整批复位 / 冷启动恢复收尾
+  saveSetting(it->user, tact::value(it));  // user 是构造时挂的稳定 key
+}
+```
+
+`radioGroup` 的语义值重载把“值”和“下标”解耦：
+
+```cpp
+static const int vals[3] = {10, 20, 30};   // 落盘存 10/20/30，不是 0/1/2
+g_theme = tact::radioGroup("THEME", sub, labels, vals, 3, 1);
+
+tact::setValue(g_theme, 30);               // 按值选，不用记下标
+tact::setValueQuiet(g_theme, nvs.theme);   // 恢复同理
+```
+
+`it->user` 是应用侧的稳定身份，引擎完全不碰它：`n` 是屏上文案，改文案就把存储
+key 弄坏了。`put()` 代管“父项 + 全部子项按顺序摆进数组”，那条布局约束不必再手抄：
+
+```cpp
+int n = 0;
+n = tact::put(g_sub, n, bright);   // 普通行占 1 格
+n = tact::put(g_sub, n, theme);    // 父项 + 3 个子项，一次摆好
+```
 
 **应用骨架**：
 
@@ -426,7 +477,7 @@ for (;;) {
 | 小组件脚本 `runWidgetScript()` | `WSEG` / `WALL` / `WIDGET` | 多屏翻页（临时切 4 屏） |
 | toast 图标脚本 `runToastIconScript()` | `TSEG` / `TALL` / `TOAST` | 四种图标 + 外部通知路径 |
 | 对话框脚本 `runDialogScript()` | `DSEG` / `DALL` / `DIALOG` | 四种对话框变体 |
-| 单选组脚本 `runRadioScript()` | `RSEG` / `RALL` / `RADIO` / `SET` | DISPLAY → THEME：展开、选中态从 LIGHT 搬到 DARK 再搬回、重复按同一项不回调、BACK 收起；`onsBad` 要求组内选中项数逐帧恒为 1（互斥），`cb` 必须是 `1,2,2`（两次真实变化各回调一次、第三次不回调），`app` 是应用侧计数，必须同为 2；收尾另跑写入门面（`SET`）：`setIndex` 真变化返回 1、重复设同值返回 0、`setOn/setNum` 各回调一次、两个 `Quiet` 不回调、`restoreDone()` 只报一次（`cb` 必须 `2→5→6`），`fault` 必须为 0 |
+| 单选组脚本 `runRadioScript()` | `RSEG` / `RALL` / `RADIO` / `SET` | DISPLAY → THEME：展开、选中态从 LIGHT 搬到 DARK 再搬回、重复按同一项不回调、BACK 收起；`onsBad` 要求组内选中项数逐帧恒为 1（互斥），`cb` 必须是 `1,2,2`（两次真实变化各回调一次、第三次不回调），`app` 是应用侧计数，必须同为 2；收尾另跑写入门面（`SET`）：`setValue` 按语义值选（真变化返回 1、重复设同值返回 0）、`setOn/setNum` 各回调一次、两个 `Quiet` 不回调、`restoreDone()` 只报一次（`cb` 必须 `2→5→6`）；`v` 要求组值与子项值相等（`10,10`）且开关/数值同源（`0,55`），`setValue(x, value(x))` 必须全部返回 0（自反），表里没有的值被拒绝，`fault` 必须为 0 |
 | 展开组脚本 `runAccScript()` | `ASEG` / `AALL` / `ACC` | SOUND → ALERTS：展开、逐行长出、复选切换、BACK 收起；`A_COLLAPSE` 段锁住收起动画，`closeFrames` 要求子项行高有中间过程（一帧闪没会判 FAIL）；`A_NOTITLE` 段在展开态按 UP，`parentHits` 必须为 0（光标回不到标题行）；`lag` 必须为 0（子项已长出一成而相机还没动 = 两段式）；`spread` 必须为 0（五根行高逐帧全等，把逐行错开加回来就会涨到几十上百） |
 
 当前基线与比对规则见 [README.md](README.md)“像素等价比对自检”，每次基线变更的

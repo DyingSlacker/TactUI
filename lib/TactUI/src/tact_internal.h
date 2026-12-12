@@ -499,6 +499,11 @@ bool setOn(Item *it, bool on, bool notify);
 bool setNum(Item *it, int v, bool notify);
 bool setOpt(Item *it, int i, bool notify);
 bool setIndex(Item *g, int i, bool notify);
+// 统一值访问器（内核侧实现，tact::value/setValue 只是转发）：
+// 按 kind 分派到 setOn/setNum/setOpt/setIndex，路径与用户按键完全相同。
+// 单选组按“语义值”定位子项（vals 为空时值就是下标）。
+int itemValue(const Item *it);
+bool itemSetValue(Item *it, int v, bool notify);
 // 状态提交点：模型已经改完、屏幕还没重画，全引擎只在这里通知应用。
 // 一次“真正的变化”只调一次（由调用点保证真的变了）；it == 0 表示整批复位
 // （resetAll），应用应当重新读取全部设置。回调里不要改模型/光标/层级。

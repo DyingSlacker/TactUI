@@ -7,6 +7,27 @@
 基线判定规则：纯重构要求 `ALL` + 全部 `SEG` + `TAIL` 逐项一致；功能/视觉改动
 必须写明哪几段变了以及原因。基线值不接受"只更新 ALL"。
 
+## 2026-12-13 统一值访问器 + 语义值 + put/user
+
+把“每个 kind 一套读写”收成“所有 kind 一对函数”，这是从“应用私有框架”往
+“通用库”靠的那一步。纯新增，绘制路径一个字节没动。
+
+- **`tact::value(it)` / `setValue(it, v)` / `setValueQuiet`**：开关/复选 → 0/1；
+  单选子项 → 语义值；单选组 → 当前选中项的值；数值 → `v`；选项 → `i`；
+  时间 → `h*60+m`；复选组 → 已勾数量。两条不变量写进自检：`value(组) ==
+  value(选中子项)`、`setValue(x, value(x))` 恒为 0。
+- **单选组语义值**：`radioGroup(n, sub, labels, vals, cnt, defIdx)` 新重载，
+  `Item` 加 `const int *vals`。值不再是“第几项”，插一项不会让旧存档指错人。
+- **`Item::user`（`const void *`）**：应用侧的稳定身份，引擎完全不碰。`n` 是
+  显示文案，改文案就把 NVS key 弄坏了。于是回调只剩一行
+  `save(it->user, tact::value(it))`。
+- **`tact::put(arr, n, it)`**：父项 + 全部子项按顺序追加，“子项紧跟父项”这条
+  布局约束从应用侧移进库。demo 的 DISPLAY / SOUND 已改用它（生成的数组逐格相同）。
+- **哈希**：`ALL/TAIL/FALL/WALL/TALL/DALL/AALL/RALL` 与 15 个 `SEG` **全部零变化**，
+  548 行采集只有 `SET:` 一行内容变了（新增 `v=10,10,0,55` 三个探针）。
+- `sizeof(Item)` 100 → 108 B，RAM 47452 → 47908 B（+456），Flash 373492 → 373718 B，
+  `loop=70 fps fail=0 drop=0`。
+
 ## 2026-12-13 写回门面 + 模型故障位
 
 - **新增写回 API**：`tact::setOn/setNum/setOpt/setIndex`（走 `commit()`，与用户
