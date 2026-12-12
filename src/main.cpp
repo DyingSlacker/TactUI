@@ -406,7 +406,9 @@ static void runAccScript()
   seg("A_PARENT");
   tap(TACT_OK); wait(6);    // 展开，光标落到 TEMP
   seg("A_OPEN");
-  wait(40);                 // 5 根高度弹簧（.32 + j*.04）逐行落位
+  tap(TACT_UP); wait(8);    // 展开期间 UP 到不了标题行：只做边缘轻推，光标仍在 TEMP
+  seg("A_NOTITLE");
+  wait(30);                 // 5 根高度弹簧（.32 + j*.04）逐行落位
   tap(TACT_DOWN); wait(8);
   tap(TACT_DOWN); wait(10); // TEMP -> BATTERY -> WIFI（默认勾选）
   seg("A_KID");
@@ -428,6 +430,9 @@ static void runAccScript()
   // 收起动画的证据：g_accOpen 已清零、但子项行高还在途中。只有真在缩才会 >0；
   // 旧版“BACK 一帧闪没”这里是 0。
   int closeFrames = 0;
+  // 参考稿的两条硬规则：展开期间光标进不了标题行；页面滚动与子项展开同帧开始
+  // （旧的两段式里子项长到七成才开始滚，这里会数出十几帧）。
+  int parentHits = 0, lagFrames = 0;
   const char *segName = "A_BOOT";
   const int frames = t + 40;
   for (int f = 0; f < frames; f++)
@@ -448,7 +453,7 @@ static void runAccScript()
     tact_update(dt);
     tact_draw();
     {
-      int st[5];
+      int st[8];
       tact_selftest_acc(st);
       if (st[0])
       {
@@ -456,6 +461,11 @@ static void runAccScript()
         if (onsAtOpen < 0)
           onsAtOpen = st[4];
         onsAfter = st[4];
+        if (st[5])
+          parentHits++;
+        // 子项已经长出一成、相机还一像素没动 = 两段式。
+        if (st[1] > 100 && st[6] == 0)
+          lagFrames++;
       }
       if (!st[0] && st[1] > 20)
         closeFrames++;
@@ -474,11 +484,13 @@ static void runAccScript()
   Serial.printf("ASEG:%s:%08X\r\n", segName, (unsigned int)segH);
   Serial.printf("AALL:%08X\r\n", (unsigned int)aall);
   // 路径证据：组真的展开过、子项长到满行、光标进过子项、切换把 2/5 变成 1/5、
-  // 收起是缩回去的（子项行高有中间过程，不是一帧消失）。
+  // 收起是缩回去的（子项行高有中间过程，不是一帧消失）、展开期间光标没上过标题行、
+  // 页面滚动没有落在子项长高之后。
   const bool ok = openSeen && maxProg > 900 && kidFrames > 20 && onsAtOpen == 2 &&
-                  onsAfter == 1 && closeFrames >= 4;
-  Serial.printf("ACC:%s(open=%d,maxProg=%d,kidFrames=%d,ons=%d->%d,closeFrames=%d)\r\n",
-                ok ? "OK" : "FAIL", openSeen, maxProg, kidFrames, onsAtOpen, onsAfter, closeFrames);
+                  onsAfter == 1 && closeFrames >= 4 && parentHits == 0 && lagFrames == 0;
+  Serial.printf("ACC:%s(open=%d,maxProg=%d,kidFrames=%d,ons=%d->%d,closeFrames=%d,parentHits=%d,lag=%d)\r\n",
+                ok ? "OK" : "FAIL", openSeen, maxProg, kidFrames, onsAtOpen, onsAfter, closeFrames,
+                parentHits, lagFrames);
 }
 
 static void runSelftest()

@@ -171,7 +171,6 @@ bool pushLevel(Item **items, int count)
   g_accOpen = 0;
   accScroll.reset(0.f); // 换层时必须收起展开组：新层的 items 里没有它的子项
   camGlide = false;      // 新层的 cam 是全新弹簧，滑行模式不继承
-  accClosing = false;
   Level &n = g_levels[++g_depth];
   n.items = items;
   n.count = count;
@@ -185,7 +184,6 @@ void popLevel()
   g_accOpen = 0;
   accScroll.reset(0.f);
   camGlide = false;
-  accClosing = false;
   if (g_depth > 0)
     --g_depth;
 }
@@ -280,9 +278,8 @@ static R anchorIcons(Item *) { return makeR((float)(2 + (pick % 4) * 32), 15.f, 
 static R anchorListAt(const Level &L, Item *it)
 {
   // 卡片目标用**目标几何**（rowYT + cam.t）：卡片先到、内容随后跟上，是列表
-  // 一贯的手感（参考稿的 hT + cam.t + ks.t 同理）。展开组的开合顺序在
-  // updateFocusTarget 里保证：子项先长/先收，相机和卡片再一起滑，
-  // 所以这里不需要为开合做特殊取位。
+  // 一贯的手感（参考稿的 hT + cam.t + ks.t 同理）。展开组的相机目标在同一帧
+  // 就算成“父行置顶”，所以整组开合看起来是页面滑动与子项长高同一个动作。
   // 子项再缩进 8px：卡片左边落在 9，和列表里子项文字 x+14 的缩进对上
   // （参考稿的 target[0]=it.kid?9:1）。
   const float row = rowYT(L, L.sel) - L.cam.t + 1.f - (it->kidOf ? accScroll.t * 16.f : 0.f);

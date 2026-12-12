@@ -89,18 +89,12 @@ static void updateFocusTarget(Item *it, bool plain)
   {
     const float prevCam = lvl().cam.t;
     // 展开组会把下方行整体推下去，滚动目标必须用累计行高，不能再用 sel*16。
-    // 开合途中另有两条限制（都是为了让光标和它高亮的那一行黏在一起）：
-    //  · 开：子项先长出来，父行置顶留到长完再滚。两件事同时做的话，相机要上移
-    //    两行（32px）而光标只下移一行（16px），十几帧里光标离开自己那行，
-    //    白卡下沿正好把还没长到位的字切成两半。
-    //  · 合：子项先缩回父行，缩完再让列表回到原来的滚动位置，否则一边缩一边
-    //    整屏下滑，看着像整块复选框被“扫”出屏幕。
-    const bool accFly = g_accOpen ? accProg(g_accOpen) < .97f : accClosing;
-    if (accClosing && accMaxH() < .02f)
-      accClosing = false; // 缩完了，下一帧开始把列表滚回原位
-    if (g_accOpen && !accFly)
+    // 开合与子项长高**同一帧**开始（参考稿里 cam.t 与 kid.o.t 每帧一起写）：
+    // 页面下滑和复选框从父行里长出来是同一个动作，不是先长完再滚。
+    // 收起的反向同理——判据只取 g_accOpen，不看子项行高走到哪了。
+    if (g_accOpen)
     {
-      // 展开完：父行滚到顶，子项占满其余高度（参考稿：L.cam.t = yOf(grp)）。
+      // 父行滚到顶，子项占满其余高度（参考稿：L.cam.t = yOf(grp)）。
       // 否则 5 个子项会直接排出屏外，屏上只剩一行半。
       int gi = 0;
       for (int i = 0; i < lvl().count; i++)
@@ -111,21 +105,20 @@ static void updateFocusTarget(Item *it, bool plain)
         }
       lvl().cam.t = rowYT(lvl(), gi);
     }
-    else if (!accFly)
+    else
     {
+      // 普通列表（含展开组刚收起的那一帧）：光标始终留在屏内。
       const float top = rowYT(lvl(), lvl().sel);
       if (top < lvl().cam.t)
         lvl().cam.t = top;
       if (top + 16.f > lvl().cam.t + 64.f)
         lvl().cam.t = top - 48.f;
     }
-    // 行数不足一屏时不能滚出空白（参考稿最后一步 clamp）。开合途中跳过：
-    // 那时布局在跳变，clamp 会把 cam.t 夹着一点点往上爬，整屏像在追布局。
-    if (!accFly)
-    {
-      const float total = rowYT(lvl(), lvl().count);
-      lvl().cam.t = clampf(lvl().cam.t, 0.f, max(0.f, total - 64.f));
-    }
+    // 行数不足一屏时不能滚出空白（参考稿最后一步 clamp）。高度一律取目标几何：
+    // 用正在生长的动画行高会让上限跟着抬，cam.t 被一段段夹着往上爬，
+    // 整屏看起来就是在追着布局跑。
+    const float total = rowYT(lvl(), lvl().count);
+    lvl().cam.t = clampf(lvl().cam.t, 0.f, max(0.f, total - 64.f));
     // 相机目标一次跳超过一格，只可能是展开组开合（整段布局跳变）。
     // 这属于“整屏换位”，用列表滚动的 .28/.55 会冲过头 3~4px 再晃四十多帧，
     // 肉眼就是“整页在抖”。改用参考稿的近临界阻尼 .36/.76 一次滑到位。

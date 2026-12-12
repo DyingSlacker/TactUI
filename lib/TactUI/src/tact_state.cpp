@@ -45,7 +45,6 @@ Spring dimS(0, .30f, 1.f);
 Spring accScroll(0, .30f, .76f);
 // 相机滑行标志（见 tact_internal.h）：布局跳变期间临时换成近临界阻尼。
 bool camGlide = false;
-bool accClosing = false;
 Item *g_accOpen = 0;
 
 Slot slots[3];

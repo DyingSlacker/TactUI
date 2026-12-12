@@ -59,7 +59,6 @@ void tact_ui_init()
   g_accOpen = 0;
   accScroll.reset(0.f);
   camGlide = false;
-  accClosing = false;
   g_depth = 0;
   lvl().items = g_root;
   lvl().count = 8;
@@ -270,5 +269,9 @@ void tact_selftest_acc(int *o)
   o[2] = (screen == SC_LIST && cur()->kidOf) ? 1 : 0;
   o[3] = (screen == SC_LIST && cur()->kind == K_CHECK) ? 1 : 0;
   o[4] = g_accOpen ? accOns(g_accOpen) : -1;
+  // 展开期间光标是否跑到标题行上：参考稿里 grp 展开后父行不可达，这一项必须恒为 0。
+  o[5] = (g_accOpen && cur() == g_accOpen) ? 1 : 0;
+  // 相机滚动量（0.1px）：与 o[1] 一起用，能证明“页面滚动”和“子项展开”同帧开始。
+  o[6] = (int)(clampf(lvl().cam.x, -8.f, 200.f) * 10.f);
 }
 #endif

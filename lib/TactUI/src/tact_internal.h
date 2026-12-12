@@ -214,11 +214,9 @@ extern Spring accScroll;
 // 这时相机改用参考稿的近临界阻尼 .36/.76 一次滑到位，走完再切回列表滚动的
 // .28/.55。否则 32px 的跳变会冲过 3~4px，整屏要晃四十多帧才停。
 extern bool camGlide;
-// 当前展开的组（0 = 没有）。
+// 当前展开的组（0 = 没有）。它就是“整组开合”的唯一开关：相机目标、子项高度
+// 目标、光标可达范围都只看它，所以展开与页面下滑同帧开始，收起与页面回滚同理。
 extern Item *g_accOpen;
-// 正在收起：BACK 已经清掉 g_accOpen，但子项行高还在往 0 缩。
-// 相机的下一段滚动要等缩完再做（见 updateFocusTarget 的两段式）。
-extern bool accClosing;
 
 extern Slot slots[3];
 // 主页温度大数字（4 倍字）的滚动槽位，与数值面板同款但独立实例。
@@ -380,19 +378,6 @@ inline float accProg(const Item *g)
   for (int i = 0; i < g->subCount && i < CAP_ACC_KIDS; i++)
     p = max(p, accRows[i].x);
   return clamp01(p);
-}
-// 展开组是否还在开合途中（子项行高没停在 0 或 1 两端）。
-inline float accMaxH()
-{
-  float m = 0.f;
-  for (int i = 0; i < CAP_ACC_KIDS; i++)
-    m = max(m, accRows[i].x);
-  return m;
-}
-inline bool accMid()
-{
-  const float m = accMaxH();
-  return m > .02f && m < .995f;
 }
 
 inline R focusRect()

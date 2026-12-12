@@ -80,13 +80,34 @@ void step(int dir)
     if (holding)
       return;
     int n = lvl().sel + dir;
-    // 展开组的子项只在展开时可见：逐格跳过隐藏行，光标不会落到“看不见的行”上。
-    while (n >= 0 && n < lvl().count && !rowShown(lvl().items[n], g_accOpen))
-      n += dir;
-    if (n < 0 || n >= lvl().count)
+    if (g_accOpen)
     {
-      (dir > 0 ? card.tp : card.bt).v += dir * 130.f;
-      return;
+      // 展开组展开期间光标被关在这组子项里（参考稿 visIdx：grp 展开时可见集
+      // 只剩它的 kids）。顶到第一个/最后一个子项就边缘轻推，滚不回标题行；
+      // 想回父行只能按 BACK——它会先收起再送光标。
+      int lo = -1;
+      for (int i = 0; i < lvl().count; i++)
+        if (lvl().items[i]->kidOf == g_accOpen)
+        {
+          lo = i;
+          break;
+        }
+      if (lo < 0 || n < lo || n >= lo + g_accOpen->subCount)
+      {
+        (dir > 0 ? card.tp : card.bt).v += dir * 130.f;
+        return;
+      }
+    }
+    else
+    {
+      // 折叠组的子项不可见：逐格跳过隐藏行，光标不会落到“看不见的行”上。
+      while (n >= 0 && n < lvl().count && !rowShown(lvl().items[n], 0))
+        n += dir;
+      if (n < 0 || n >= lvl().count)
+      {
+        (dir > 0 ? card.tp : card.bt).v += dir * 130.f;
+        return;
+      }
     }
     lvl().sel = n;
     // 若面板正收起中（expand.t 已为 0，弹簧还在回落），不要硬清零：
@@ -249,7 +270,6 @@ static void confirm()
           if (lvl().items[i] != it)
             continue;
           g_accOpen = it;
-          accClosing = false;
           // 新组从第 0 行开始：只改目标，让 ks 弹簧自己回零，
           // 上一个组刚收起时屏上还有残量，硬 reset 会跳一帧。
           accScroll.t = 0.f;
@@ -358,9 +378,9 @@ static void goBack()
       g_accOpen = 0;
       // 收起只清“逻辑展开态”：子项行高由 accRows 的弹簧自己缩回 0，
       // 绘制端按行高判断可见性，所以整组是缩回去的，不是一帧闪没。
+      // 相机目标同帧就跟上（updateFocusTarget 只看 g_accOpen），
+      // 于是整屏回滚和子项收缩是同一个动作。
       // ks 也只改目标，让子窗滚动和行高一起回到零。
-      // accClosing 让相机等缩完再动（两段式，避免一边缩一边整屏下滑）。
-      accClosing = true;
       accScroll.t = 0.f;
       return;
     }
