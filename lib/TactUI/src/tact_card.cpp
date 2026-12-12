@@ -10,7 +10,9 @@ namespace tacti {
 float toastWidth(const char *s, int icon)
 {
   const float full = width(s) + 16.f + (icon ? 11.f : 0.f);
-  return errLook ? max(72.f, full) : full;
+  // 上限压到屏宽：tact_notify 的文本缓冲有 48 字符，全用满能算出 300px 的卡片，
+  // 四边会跑到屏幕外（x 为负、内容原点上移），比截断文字更难解释。
+  return min(128.f, errLook ? max(72.f, full) : full);
 }
 
 // 入队一条 toast。fromFocus=true：由用户点击连锁产生，从光标卡片形变展开；
@@ -57,6 +59,16 @@ void popToast(bool cold)
   toastLeft = m.error ? 1e9f : TOAST_HOLD; // 错误提示常驻直到按键关闭
   if (m.error)
     shake.v = 140;
+  // 宽度缓动只为“卡片已经开在屏上、只是换下一条文字”服务。除此之外（本节第一条、
+  // 上一条已收完、或正在收拢）都必须**直接取目标宽度**：
+  // 卡片四边的水平目标是由 g_toastW 算出来的（updateFocusTarget: 64-tw/2、tw），
+  // 所以宽度一旦从 0 缓动，目标自己就在“从中心向两边长”，四边去追一个移动目标，
+  // 观感就是横向先缩到中间再张开、比纵向慢一大截——而且只在第一条、或前后宽度差
+  // 很大时才明显（第二条起点已是上一条的宽度，几乎不动）。
+  // 判据用 toast.x（上一帧真正画出来的形变进度）：> .9 说明卡片还完整开着，
+  // 那是唯一值得缓动的情形。
+  if (cold || toast.x <= .9f)
+    g_toastW = toastWidth(g_toastBuf, m.icon);
   if (cold)
   {
     // 加载框直接续成 toast 时形变进度已在 1，不能归零，否则卡片会先缩回光标再重弹。
@@ -66,7 +78,6 @@ void popToast(bool cold)
       toast.v = 0;
     }
     toastMix.x = toastMix.v = 0;
-    g_toastW = toastWidth(g_toastBuf, m.icon); // 首帧就用目标宽度，避免弹出时缩放
   }
 }
 

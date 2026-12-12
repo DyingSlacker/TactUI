@@ -250,12 +250,15 @@ void tact_selftest_widget(int *o)
   o[2] = (int)(clamp01(widgetPos.x) * 1000.f);
 }
 
-// toast 图标探针：当前图标编号、笔划进度（0..1000）、是否仍在读秒。
+// toast 图标探针：当前图标编号、笔划进度（0..1000）、是否仍在读秒，
+// 以及卡片宽度与目标宽度（十分之一像素）——用来验证“弹出那一帧宽度就到位”。
 void tact_selftest_toast(int *o)
 {
   o[0] = toastIcon;
   o[1] = (int)(clamp01(tick.x) * 1000.f);
   o[2] = toastLeft > 0.f ? 1 : 0;
+  o[3] = (int)(g_toastW * 10.f + .5f);
+  o[4] = (int)(toastWidth(toastText, toastIcon) * 10.f + .5f);
 }
 
 void tact_selftest_dialog(int *o)

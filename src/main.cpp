@@ -26,7 +26,7 @@
 int tact_level_selftest(); // 定义在 lib/TactUI/src/tact_api.cpp，仅自检固件提供
 void tact_selftest_state(int *o);
 void tact_selftest_widget(int *o);
-void tact_selftest_toast(int *o);
+void tact_selftest_toast(int *o); // o[3]=卡片宽度、o[4]=目标宽度（十分之一像素）
 void tact_selftest_dialog(int *o);
 void tact_selftest_acc(int *o);
 void tact_selftest_radio(int *o);
@@ -300,7 +300,7 @@ static void runToastIconScript()
     tact_update(dt);
     tact_draw();
     {
-      int st[3];
+      int st[5] = {0, 0, 0, 0, 0}; // 探针填 o[0..4]，少一格就是栈越界
       tact_selftest_toast(st);
       if (st[2]) seenIcons |= 1 << st[0];
       if (st[1] > 50) tickFrames++;
@@ -723,6 +723,28 @@ static void runFaultScript()
                 twoSprings, msgOk, tact::modelFault());
 }
 
+// toast 宽度首帧到位：卡片四边的水平目标就是 g_toastW 算出来的
+// （updateFocusTarget 里的 64-tw/2 与 tw），所以“弹出时宽度还在缓动”等于让目标
+// 自己从中心往外长，卡片会先缩到中间再向两边张开、横向明显慢于纵向。只有本节
+// 第一条（g_toastW 还是初值）或前后宽度差很大时才看得出来，所以单独压一段：
+// 等卡片完全收完、再弹一条明显更宽的，弹出那一帧的宽度必须已等于目标。
+static void runToastWidthScript()
+{
+  tact_notify("W", TACT_TOAST_NONE);
+  for (int i = 0; i < 130; i++) // 1.2s 读秒 + 收起动画跑完
+  {
+    tact_update(1.f / 60.f);
+    tact_draw();
+  }
+  tact_notify("BATTERY 12", TACT_TOAST_NONE);
+  tact_update(1.f / 60.f);
+  int st[5];
+  tact_selftest_toast(st);
+  const bool popped = st[2] != 0;      // 已在读秒 = 这一帧刚 pop
+  const bool snapped = st[3] == st[4]; // 宽度已等于目标（十分之一像素）
+  Serial.printf("TOASTW:%s(w=%d,tw=%d)\r\n", (popped && snapped) ? "OK" : "FAIL", st[3], st[4]);
+}
+
 static void runSelftest()
 {
   int t = 40;
@@ -827,6 +849,7 @@ static void runSelftest()
   runAccScript();
   runRadioScript();
   runFaultScript();
+  runToastWidthScript();
   for (;;) vTaskDelay(1);
 }
 } // namespace
