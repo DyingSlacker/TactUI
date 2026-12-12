@@ -27,7 +27,8 @@ void tact_selftest_widget(int *o);
 void tact_selftest_toast(int *o);
 void tact_selftest_dialog(int *o);
 void tact_selftest_acc(int *o);
-namespace tacti { void tact_demo_widgets(int n); void tact_demo_toast(int icon); void tact_demo_dialog(int kind); } // 定义在 src/demo_app.cpp，仅自检固件提供
+void tact_selftest_radio(int *o);
+namespace tacti { void tact_demo_widgets(int n); void tact_demo_toast(int icon); void tact_demo_dialog(int kind); int tact_demo_changes(); } // 定义在 src/demo_app.cpp，仅自检固件提供
 namespace {
 struct SelftestEv { int f; TactKey k; bool down; };
 static SelftestEv s_ev[320];
@@ -499,6 +500,111 @@ static void runAccScript()
                 parentHits, lagFrames, spreadMax);
 }
 
+// 单选组脚本：第七段独立脚本（RSEG/RALL），覆盖 DISPLAY → THEME 的圆环单选组：
+// 组内恒有且只有一项选中（互斥）、父行计数报“第几项/总数”、光标落在非选中项上
+// 按 OK 会搬走选中态、重复按同一项不回调（单选不允许空）、收起同 ALERTS。
+// 回调由引擎的 commit() 记数：整段只应发生两次真正的变化（DARK、LIGHT）。
+static void runRadioScript()
+{
+  tact_ui_init();
+  s_nev = 0;
+  s_nseg = 0;
+  int t = 20;
+  auto tap = [&](TactKey k) { evPush(t, k, true); evPush(t + 2, k, false); t += 14; };
+  auto wait = [&](int n) { t += n; };
+  auto seg = [&](const char *name) { if (s_nseg < 24) s_seg[s_nseg++] = {t, name}; };
+
+  wait(30);                 // BOOT -> HOME
+  seg("R_HOME");
+  tap(TACT_OK); wait(50);   // HOME -> ICONS（pick=0 DISPLAY）
+  tap(TACT_OK); wait(60);   // 进入 DISPLAY 列表：BRIGHTNESS/INVERT/MODE/THEME
+  seg("R_LIST");
+  for (int i = 0; i < 3; i++)
+  {
+    tap(TACT_DOWN);
+    wait(8);
+  }                         // -> THEME（单选组父行）
+  seg("R_PARENT");
+  tap(TACT_OK); wait(40);   // 展开，光标落到第一项 DARK（默认选中的是 LIGHT）
+  seg("R_OPEN");
+  tap(TACT_OK); wait(20);   // 选 DARK：选中态从 LIGHT 搬过来（1/3 -> 0/3）
+  seg("R_PICK1");
+  const int fPick1 = t;
+  tap(TACT_DOWN); wait(10);
+  tap(TACT_OK); wait(20);   // 选 LIGHT：再搬一次（0/3 -> 1/3）
+  seg("R_PICK2");
+  const int fPick2 = t;
+  tap(TACT_OK); wait(20);   // 已选中的项再按一次：不取消、不回调
+  seg("R_SAME");
+  const int fSame = t;
+  tap(TACT_BACK);           // 收起
+  seg("R_COLLAPSE");
+  wait(46);
+  seg("R_CLOSE");
+  tap(TACT_BACK); wait(40); // 退出列表
+  seg("R_OUT");
+  wait(20);
+
+  static uint8_t pbuf[1024];
+  uint32_t rall = 2166136261u, segH = 2166136261u;
+  const float dt = 1.0f / 60.0f;
+  int ei = 0, si = 0;
+  int openSeen = 0, maxProg = 0;
+  // 组内选中项数量：展开期间必须恒为 1（0 = 单选被按没了，2 = 互斥没生效）。
+  int onsBad = 0;
+  // 三个时刻的快照：变化后回调次数、选中下标。f = -1 表示还没到。
+  int cb1 = -1, sel1 = -1, cb2 = -1, sel2 = -1, cb3 = -1;
+  const char *segName = "R_BOOT";
+  const int frames = t + 40;
+  for (int f = 0; f < frames; f++)
+  {
+    while (si < s_nseg && s_seg[si].f <= f)
+    {
+      Serial.printf("RSEG:%s:%08X\r\n", segName, (unsigned int)segH);
+      segName = s_seg[si].name;
+      segH = 2166136261u;
+      si++;
+    }
+    while (ei < s_nev && s_ev[ei].f == f)
+    {
+      if (s_ev[ei].down) tact_key_down(s_ev[ei].k);
+      else tact_key_up(s_ev[ei].k);
+      ei++;
+    }
+    tact_update(dt);
+    tact_draw();
+    {
+      int st[4];
+      tact_selftest_radio(st);
+      if (st[0] > 0)
+      {
+        openSeen = 1;
+        if (st[0] != 1)
+          onsBad++;
+      }
+      if (f == fPick1) { cb1 = st[2]; sel1 = st[1]; }
+      if (f == fPick2) { cb2 = st[2]; sel2 = st[1]; }
+      if (f == fSame) { cb3 = st[2]; }
+    }
+    int contrast = -1;
+    tact_present(pbuf, &contrast);
+    uint32_t h = fnv1a(pbuf, sizeof(pbuf), 2166136261u);
+    h = fnv1a((const uint8_t *)&contrast, sizeof(contrast), h);
+    segH = fnv1a((const uint8_t *)&h, 4, segH);
+    rall = fnv1a((const uint8_t *)&h, 4, rall);
+  }
+  (void)maxProg;
+  Serial.printf("RSEG:%s:%08X\r\n", segName, (unsigned int)segH);
+  Serial.printf("RALL:%08X\r\n", (unsigned int)rall);
+  // 路径证据：组展开过、组内始终只有一个选中项、两次真实变化各回调一次、
+  // 第三次重复按没有回调、选中项按 DARK → LIGHT 搬动、应用侧收到了同样次数的回调。
+  const bool ok = openSeen && onsBad == 0 && cb1 == 1 && sel1 == 0 && cb2 == 2 && sel2 == 1 &&
+                  cb3 == 2 && tacti::tact_demo_changes() == 2;
+  Serial.printf("RADIO:%s(open=%d,onsBad=%d,cb=%d,%d,%d,sel=%d,%d,app=%d)\r\n",
+                ok ? "OK" : "FAIL", openSeen, onsBad, cb1, cb2, cb3, sel1, sel2,
+                tacti::tact_demo_changes());
+}
+
 static void runSelftest()
 {
   int t = 40;
@@ -601,6 +707,7 @@ static void runSelftest()
   runToastIconScript();
   runDialogScript();
   runAccScript();
+  runRadioScript();
   for (;;) vTaskDelay(1);
 }
 } // namespace

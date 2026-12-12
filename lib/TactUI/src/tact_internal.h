@@ -104,6 +104,7 @@ using tact::K_OFF;
 using tact::K_CHART;
 using tact::K_ACC;
 using tact::K_CHECK;
+using tact::K_RADIO;
 
 struct Level
 {
@@ -369,6 +370,19 @@ inline int accOns(const Item *g)
     n += g->sub[i]->on ? 1 : 0;
   return n;
 }
+// 单选组：子项全是 K_RADIO。父行计数换成“第几项/总数”，OK 互斥。
+inline bool accRadio(const Item *g)
+{
+  return g && g->subCount > 0 && g->sub && g->sub[0] && g->sub[0]->kind == K_RADIO;
+}
+// 组内当前选中的子项下标（没有则为 -1）。单选组最多一个 on，故取第一个。
+inline int accSel(const Item *g)
+{
+  for (int i = 0; i < g->subCount; i++)
+    if (g->sub[i]->on)
+      return i;
+  return -1;
+}
 // 展开进度：子项行高弹簧里最高的那个（0 = 收起，1 = 展开完）。
 // 收起动画期间它从 1 缓降到 0，父行的“v/引导条”和“>”靠它交叉淡出，
 // 否则 g_accOpen 一清零，屏上就是“整组子项连箭头一起闪没”。
@@ -452,11 +466,17 @@ Item *newTime(const char *n, int h, int m);
 Item *newGroup(const char *n, Item **sub, int cnt);
 Item *newAcc(const char *n, Item **sub, int cnt);
 Item *newCheck(const char *n, bool on);
+Item *newRadio(const char *n, bool on);
 // 展开组父行的计数文本 "n/5"（scratch 轮转缓冲，只在一帧内有效）。
 const char *accCount(const Item *g);
 Item *newDlg(const char *title, const char *body, int kind, const char *ok, const char *cancel);
 void addLeaf(Item *it);
 void resetAll();
+// 状态提交点：模型已经改完、屏幕还没重画，全引擎只在这里通知应用。
+// 一次“真正的变化”只调一次（由调用点保证真的变了）；it == 0 表示整批复位
+// （resetAll），应用应当重新读取全部设置。回调里不要改模型/光标/层级。
+void commit(Item *it);
+extern int g_changeCalls;
 const char *msg2(const char *a, const char *b);
 const char *intStr(int v);
 const char *pad2(int v);

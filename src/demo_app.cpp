@@ -40,7 +40,10 @@ static int chartY(float v) { return JR(clampf(40.f - (v - 24.6f) * 11.f, 20.f, 6
 static Item *g_bright, *g_volume, *g_vibrate, *g_timer, *g_motion, *g_wireless, *g_invert, *g_autoSleep, *g_calm;
 static Item *g_erase; // ERASE 对话框：确认后复位全部设置
 static Item *g_dlgSub[4]; // 对话框变体演示（完成/询问/警告/错误），自检脚本也用它
-static Item *g_displaySub[3], *g_soundSub[9], *g_systemSub[8], *g_timeSub[2];
+static Item *g_displaySub[7], *g_soundSub[9], *g_systemSub[8], *g_timeSub[2];
+static Item *g_theme; // 单选组（THEME → DARK/LIGHT/AUTO）
+// 设置提交回调的累计次数：appInit 清零，与引擎的 g_changeCalls 同步归零。
+static int g_changes = 0;
 
 static void buildModel()
 {
@@ -50,9 +53,23 @@ static void buildModel()
   g_bright = newNum("BRIGHTNESS", 80);
   Item *invert = g_invert = newSw("INVERT", false);
   Item *mode = newOpts("MODE", modeOpts, 3);
+  // 单选组：与 ALERTS 同一套展开机制，只是子项互斥（选中一项其余清零）。
+  // 子项同样必须紧跟父项放进同一个 items 数组（4..6），父行右测显示“第几项/3”。
+  static Item *themeSub[3];
+  static const char *themeNames[3] = {"DARK", "LIGHT", "AUTO"};
+  for (int i = 0; i < 3; i++)
+  {
+    themeSub[i] = newRadio(themeNames[i], i == 1); // 默认 LIGHT：第一行不是选中项，看得更清楚
+    addLeaf(themeSub[i]);
+  }
+  g_theme = newAcc("THEME", themeSub, 3);
+
   g_displaySub[0] = g_bright;
   g_displaySub[1] = invert;
   g_displaySub[2] = mode;
+  g_displaySub[3] = g_theme;
+  for (int i = 0; i < 3; i++)
+    g_displaySub[4 + i] = themeSub[i];
 
   g_volume = newNum("VOLUME", 45);
   Item *keyTone = newSw("KEY TONE", true);
@@ -112,7 +129,7 @@ static void buildModel()
   g_timeSub[0] = g_timer;
   g_timeSub[1] = sync;
 
-  g_root[0] = newGroup("DISPLAY", g_displaySub, 3);
+  g_root[0] = newGroup("DISPLAY", g_displaySub, 7);
   g_root[1] = newGroup("SOUND", g_soundSub, 9);
   g_root[2] = newGroup("WIRELESS", wirelessSub, 1);
   // 四种对话框变体（完成/询问/警告/错误）：正常固件挂在 SYSTEM → DIALOG；
@@ -181,6 +198,7 @@ static void buildModel()
 // 冷启动数据复位：填充采样缓冲、初始化主页大数字、复位采样计数。
 static void appInit()
 {
+  g_changes = 0; // 冷启动：回调计数与引擎的 g_changeCalls 一起归零
   for (int i = 0; i < 57; i++)
     samples[i] = sample(i + 4);
   setHomeTemp(0); // 初始化主页大数字槽位
@@ -230,6 +248,17 @@ static void appDlgResult(const Item *it, int choice)
     resetAll();
     say("ERASED", TACT_TOAST_CHECK);
   }
+}
+
+// 设置提交回调：引擎在“值真的变了”的提交点调一次（开关/复选/单选/数值/时间/
+// 选项，以及 resetAll 的整批复位 it = nullptr）。真机上这里做副作用——写 NVS、
+// 下发外设、上报状态；要提示用户请用 tact_notify()（入队），不要在这里 say()：
+// 回调发生在输入阶段，直接弹浮窗等于重入。
+// 本 demo 只累计次数，自检脚本用它证明“一次变化只回调一次”。
+static void appChanged(const Item *it)
+{
+  (void)it;
+  g_changes++;
 }
 
 // ---------------------------------------------------------------------------
@@ -637,9 +666,12 @@ const TactApp TACT_APP = {
     loadContent,
     appSyncDone,
     appDlgResult,
+    appChanged,
 };
 
 #if TACT_SELFTEST
+// 仅自检固件：提交回调的累计次数（runRadioScript 交叉验证引擎计数器）。
+int tact_demo_changes() { return g_changes; }
 // 仅自检固件：临时切换小组件屏数（runWidgetScript 用），正常固件不编译。
 void tact_demo_widgets(int n) { demoWidgets = n; }
 // 仅自检固件：弹一条指定图标的 toast（runToastIconScript 用）。

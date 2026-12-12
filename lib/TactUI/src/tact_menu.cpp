@@ -98,10 +98,20 @@ Item *newCheck(const char *n, bool on)
   it->kind = K_CHECK;
   return it;
 }
+// 单选行与复选行共用 on/defv 与 a/b 弹簧（面不同：圆环 vs 方框）。
+Item *newRadio(const char *n, bool on)
+{
+  Item *it = newSw(n, on);
+  it->kind = K_RADIO;
+  return it;
+}
 const char *accCount(const Item *g)
 {
   char *p = scratch<ScratchId::ACC, 8>();
-  snprintf(p, 8, "%d/%d", accOns(g), g->subCount);
+  // 复选组报“已勾选/总数”；单选组报“第几项/总数”（1 起，未选中显示 0）。
+  // 两者都用 n/N 的同一块缓冲，绘制端不必区分。
+  const int n = accRadio(g) ? accSel(g) + 1 : accOns(g);
+  snprintf(p, 8, "%d/%d", n, g->subCount);
   return p;
 }
 Item *newDlg(const char *title, const char *body, int kind, const char *ok, const char *cancel)
@@ -117,6 +127,17 @@ Item *newDlg(const char *title, const char *body, int kind, const char *ok, cons
   return it;
 }
 void addLeaf(Item *it) { if (g_nleaves < CAP_LEAVES) g_leaves[g_nleaves++] = it; }
+
+// 唯一的回调出口：先计数（自检据此验证“一次变化只回调一次”），再交给应用。
+// 放在模型侧而不是绘制侧，是为了保证“回调发生时模型已经是新值，但屏幕还是旧帧”：
+// 应用可以在这里同步写 NVS / 下发外设，而要让用户看见提示得走 tact_notify()
+// （入队，由 update 在下一帧展开），不能在这里直接 say()，否则会重入输入阶段。
+void commit(Item *it)
+{
+  g_changeCalls++;
+  if (TACT_APP.changed)
+    TACT_APP.changed(it);
+}
 
 void resetAll()
 {
@@ -135,9 +156,11 @@ void resetAll()
       it->i = it->defi;
     else if (it->kind == K_NUM)
       it->v = it->defv;
-    else if (it->kind == K_SWITCH)
+    else if (it->kind == K_SWITCH || it->kind == K_CHECK || it->kind == K_RADIO)
       it->on = it->defv != 0;
   }
+  // 整批复位只报一次（it = 0）：应用要重读的是“全部设置”，逐项回报没有意义。
+  commit(0);
 }
 
 // ---------------------------------------------------------------------------

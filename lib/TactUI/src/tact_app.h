@@ -57,6 +57,21 @@ struct TactApp
   // K_DIALOG 确认回调：OK 落在对话框按钮上时调用（BACK 取消不调用）。
   // it = 该对话框项，choice = 选中按钮下标（0 = 左键/单键，1 = 右键）。
   void (*dlgResult)(const tact::Item *it, int choice);
+
+  // 设置提交回调：任一项的值**真正变化**后由引擎调一次（可为 nullptr）。
+  //   it = 变化的项；it == nullptr 表示整批复位（resetAll），应用重读全部设置。
+  //
+  // 与上面那些 motion()/brightness() 读值钩子的分工：
+  //   · 读值钩子 = “每帧都要用的值”，引擎每帧拉一次，用于驱动动效/送屏；
+  //   · changed    = “发生了变化这件事”，只在提交点触发，用于副作用
+  //                  （写 NVS、下发外设、发消息）。
+  // 约定（引擎侧保证）：
+  //   1. 值先写入模型、回调后调用，所以回调里读到的一定是新值；
+  //   2. 一次真正变化只调一次；重复按同一项（值没变）、越界轻推都不会调；
+  //   3. 在按键处理的输入阶段同步调用，一帧最多一次；
+  //   4. 回调里不要改模型/光标/层级，也不要弹 toast —— 要提示用户请用
+  //      tact_notify()（入队，由下一帧 update 展开），避免重入输入阶段。
+  void (*changed)(const tact::Item *it);
 };
 
 extern const TactApp TACT_APP;

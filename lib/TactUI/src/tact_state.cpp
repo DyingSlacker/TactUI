@@ -52,6 +52,8 @@ Slot hslots[4];
 
 Spring *g_springs[CAP_SPRINGS];
 int g_nsprings = 0;
+// 提交回调的累计次数（冷启动清零）：自检用它证明“一次变化只回调一次”。
+int g_changeCalls = 0;
 
 uint8_t fb[128 * 64];
 int clipL = 0, clipR = 128, clipTop = 0, clipBottom = 64;

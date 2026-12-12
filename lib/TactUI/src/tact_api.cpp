@@ -55,6 +55,7 @@ void tact_ui_init()
   for (int d = 1; d < LEVEL_MAX; d++)
     g_levels[d].cam.reset(0.f);
 
+  g_changeCalls = 0;
   TACT_APP.buildModel();
   g_accOpen = 0;
   accScroll.reset(0.f);
@@ -288,5 +289,15 @@ void tact_selftest_acc(int *o)
     }
     o[7] = (int)((hi - lo) * 1000.f);
   }
+}
+
+// 单选组探针：展开组内选中项数量（必须恒为 1）、选中项下标（-1 = 没有）、
+// 提交回调累计次数、光标是否停在单选项上。
+void tact_selftest_radio(int *o)
+{
+  o[0] = g_accOpen ? accOns(g_accOpen) : -1;
+  o[1] = g_accOpen ? accSel(g_accOpen) : -1;
+  o[2] = g_changeCalls;
+  o[3] = (screen == SC_LIST && cur()->kind == K_RADIO) ? 1 : 0;
 }
 #endif

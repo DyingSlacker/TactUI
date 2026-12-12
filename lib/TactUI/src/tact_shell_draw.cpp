@@ -51,6 +51,26 @@ static void drawCheck(Item *m, float x, float y, float f, bool inv = false)
   }
 }
 
+// 单选行：与复选行同尺寸的 9×9，面换成 1px 圆环（上下各 5px 横线 + 四角 1px +
+// 左右各 5px 竖线）+ 圆心 3×3 实心点。圆心跨过半程才画：1bpp 上小尺寸缩放
+// 只会糊成一团，宁可硬切；弹簧仍然给“按下→亮起”一点时间差。
+static void drawRadio(Item *m, float x, float y, float f, bool inv = false)
+{
+  const float c = clampf((m->a->x + m->b->x) / 2.f, 0.f, 1.3f);
+  const int ix = JR(x), iy = JR(y);
+  const int md = inv ? 2 : 1;
+  rect(ix + 2, iy, 5, 1, md, f);
+  rect(ix + 2, iy + 8, 5, 1, md, f);
+  rect(ix, iy + 2, 1, 5, md, f);
+  rect(ix + 8, iy + 2, 1, 5, md, f);
+  rect(ix + 1, iy + 1, 1, 1, md, f);
+  rect(ix + 7, iy + 1, 1, 1, md, f);
+  rect(ix + 1, iy + 7, 1, 1, md, f);
+  rect(ix + 7, iy + 7, 1, 1, md, f);
+  if (c > .5f)
+    rect(ix + 3, iy + 3, 3, 3, md, f);
+}
+
 // 缩放转场里把内容坐标按 rowS 位移到卡片中心。引擎列表/焦点与应用侧曲线页共用。
 void place(float ax, float ay, float r)
 {
@@ -117,7 +137,10 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
       place(30, yy + 8, yy / 16.f);
       text(m->n, x + 14 + on, yy + 4 + on, 1, 1);
       place(110, yy + 8, yy / 16.f);
-      drawCheck(m, x + 112, yy + 3, 1.f);
+      if (m->kind == K_RADIO)
+        drawRadio(m, x + 112, yy + 3, 1.f);
+      else
+        drawCheck(m, x + 112, yy + 3, 1.f);
       clipTop = ct;
       clipBottom = cb;
       continue;
@@ -609,10 +632,15 @@ static void drawExpandCard(Item *it, float x, float y, float w, float h, int sin
       g_dbgSelDrawn = 1;
 #endif
     }
-    else if (it->kind == K_CHECK)
+    else if (it->kind == K_CHECK || it->kind == K_RADIO)
     {
       // 子项在列表里靠右 8px（x=112），卡片接管时也要用同一位置，否则收尾时会横跳。
-      drawCheck(it, it->kidOf ? 113.f : 104.f, row + 3.f, 1.f, true);
+      // 单选与复选共用这条布局，只有面不同（圆环 vs 方框）。
+      const float bx = it->kidOf ? 113.f : 104.f;
+      if (it->kind == K_RADIO)
+        drawRadio(it, bx, row + 3.f, 1.f, true);
+      else
+        drawCheck(it, bx, row + 3.f, 1.f, true);
 #if TACT_SELFTEST
       g_dbgSelDrawn = 1;
 #endif

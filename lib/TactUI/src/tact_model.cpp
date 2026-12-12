@@ -20,6 +20,7 @@ Item *time(const char *n, int h, int m) { return tacti::newTime(n, h, m); }
 Item *group(const char *n, Item **sub, int cnt) { return tacti::newGroup(n, sub, cnt); }
 Item *acc(const char *n, Item **sub, int cnt) { return tacti::newAcc(n, sub, cnt); }
 Item *check(const char *n, bool on) { return tacti::newCheck(n, on); }
+Item *radio(const char *n, bool on) { return tacti::newRadio(n, on); }
 Item *dialog(const char *title, const char *body, int kind, const char *ok, const char *cancel)
 {
   return tacti::newDlg(title, body, kind, ok, cancel);

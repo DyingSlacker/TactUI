@@ -120,6 +120,7 @@ void step(int dir)
     Item *it = cur();
     const int m = seg ? 60 : 24;
     it->time[seg] = (it->time[seg] - dir + m) % m;
+    commit(it);
     // 反馈落在卡片内的数字上（数字轻弹），不再抖动外框四边。
     timeDigit.v += dir * 34.f;
   }
@@ -175,6 +176,7 @@ void step(int dir)
       return;
     }
     it->i = n;
+    commit(it);
   }
   else if (screen == SC_PANEL)
   {
@@ -188,6 +190,7 @@ void step(int dir)
     setDigits(n, n > it->v ? 1 : -1);
     grip.v += 22;
     it->v = n;
+    commit(it);
   }
   else if (screen == SC_HOME)
     nudge.v += dir * 80;
@@ -236,6 +239,7 @@ static void confirm()
       since = 0;
       hop.v += 60;
       say(msg2(c->n, c->on ? " ON" : " OFF"));
+      commit(c);
     }
   }
   else if (screen == SC_PANEL)
@@ -346,6 +350,20 @@ static void confirm()
       // 复选行安静切换（参考稿：chk 行不弹提示），只有单独存在的开关才报状态。
       if (!it->kidOf)
         say(msg2(it->n, it->on ? " ON" : " OFF"));
+      commit(it);
+    }
+    else if (it->kind == K_RADIO)
+    {
+      // 单选：组内互斥，选中即“这一项变成唯一选中态”。已经选中的项再按 OK
+      // 不是取消（单选组不允许空），所以直接返回——顺带保证不会重复回调。
+      // 只改 on，圆心/方框动画交给开关弹簧（updateFeedback 按 on 驱动 a/b）。
+      if (it->on)
+        return;
+      if (it->kidOf)
+        for (int k = 0; k < it->kidOf->subCount; k++)
+          it->kidOf->sub[k]->on = false;
+      it->on = true;
+      commit(it);
     }
   }
 }

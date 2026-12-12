@@ -45,7 +45,11 @@ enum Kind : uint8_t
   K_ACC,
   // 复选行：K_SWITCH 的方形面（9×9 方框 + 中心实心块），切换时不弹 toast。
   // 通常作为 K_ACC 的子项存在（kidOf 非空），也可以单独放进普通列表。
-  K_CHECK
+  K_CHECK,
+  // 单选行：与 K_CHECK 同款布局（9×9），面改成圆环 + 圆心点。同一组内互斥——
+  // 选中一项会把同组其它项清零，所以组内**恒有且只有一项**是选中态。
+  // 状态同样落在 on 上（复用开关的 a/b 弹簧做圆心动画），父行计数显示“第几项/总数”。
+  K_RADIO
 };
 
 // 菜单项。字段含义与内核完全相同；a/b 是引擎内部弹簧指针，应用侧不必读写。
@@ -86,6 +90,8 @@ Item *group(const char *n, Item **sub, int cnt);
 Item *acc(const char *n, Item **sub, int cnt);
 // 复选行：方形面开关，切换不弹 toast。可单独存在，也可作为 acc 的子项。
 Item *check(const char *n, bool on);
+// 单选行：圆环面。放进 acc() 后自动成为单选组（互斥）；单独放时只表示“被选中”。
+Item *radio(const char *n, bool on);
 // 对话框：标题 n、正文 body、变体 kind（TactDlgKind）、按钮标签。
 // ok 为空按 "OK"；cancel 为空时 ASK 默认 "CANCEL"（两键），其它变体为单键。
 Item *dialog(const char *title, const char *body, int kind, const char *ok = 0,
