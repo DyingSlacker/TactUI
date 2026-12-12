@@ -40,6 +40,8 @@ Spring timeDigit(0, .22f, .42f);
 // （展开 .32 + j*.04 / .76，收起 .17 / 1），这里只管初值。
 Spring accRows[CAP_ACC_KIDS];
 Spring dimS(0, .30f, 1.f);
+// 子窗滚动（单位：行）：组内子项超过 3 个时窗口跟着光标走，与参考稿的 ks 一致。
+Spring accScroll(0, .30f, .76f);
 Item *g_accOpen = 0;
 
 Slot slots[3];

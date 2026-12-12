@@ -17,6 +17,7 @@ void sleepNow()
   errLook = false; // 错误提示样式随消息走，睡眠时一并清除
   chartFromMenu = false;
   g_accOpen = 0;
+  accScroll.reset(0.f);
   g_widget = g_widgetFrom = 0;
   widgetFlying = false;
   expand.x = expand.v = 0;
@@ -248,12 +249,14 @@ static void confirm()
           if (lvl().items[i] != it)
             continue;
           g_accOpen = it;
+          accScroll.reset(0.f); // 新组从第 0 行开始，不复用上一个组的滚动位置
           int k = i + 1;
           while (k < lvl().count && lvl().items[k]->kidOf != it)
             k++;
           if (k < lvl().count)
             lvl().sel = k;
-          scrollLeft = .8f;
+          // 参考稿打开组时把滚动条计时清零（ks 与 scrollLeft 各自独立）。
+          scrollLeft = 0.f;
           break;
         }
       }
@@ -350,6 +353,7 @@ static void goBack()
           break;
         }
       g_accOpen = 0;
+  accScroll.reset(0.f);
       return;
     }
     if (g_depth > 1)

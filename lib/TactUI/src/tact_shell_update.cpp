@@ -88,11 +88,30 @@ static void updateFocusTarget(Item *it, bool plain)
   if (screen == SC_LIST)
   {
     // 展开组会把下方行整体推下去，滚动目标必须用累计行高，不能再用 sel*16。
-    const float top = rowY(lvl(), lvl().sel);
-    if (top < lvl().cam.t)
-      lvl().cam.t = top;
-    if (top + 16.f > lvl().cam.t + 64.f)
-      lvl().cam.t = top - 48.f;
+    if (g_accOpen)
+    {
+      // 展开时父行滚到顶，子项占满其余高度（参考稿：L.cam.t = yOf(grp)）。
+      // 否则 5 个子项会直接排出屏外，屏上只剩一行半。
+      int gi = 0;
+      for (int i = 0; i < lvl().count; i++)
+        if (lvl().items[i] == g_accOpen)
+        {
+          gi = i;
+          break;
+        }
+      lvl().cam.t = rowY(lvl(), gi);
+    }
+    else
+    {
+      const float top = rowY(lvl(), lvl().sel);
+      if (top < lvl().cam.t)
+        lvl().cam.t = top;
+      if (top + 16.f > lvl().cam.t + 64.f)
+        lvl().cam.t = top - 48.f;
+    }
+    // 行数不足一屏时不能滚出空白（参考稿最后一步 clamp）。
+    const float total = rowY(lvl(), lvl().count);
+    lvl().cam.t = clampf(lvl().cam.t, 0.f, max(0.f, total - 64.f));
   }
   const PageDesc &pg = PAGES[screen];
   R target = pg.anchor(it);
@@ -282,9 +301,22 @@ static void updateFeedback(bool plain)
     accRows[k].damping = on ? .76f : 1.f;
   }
   dimS.t = g ? 1.f : 0.f;
-  const int vn = visCount(lvl());
-  thumb.t = vn > 4 ? (float)lvl().sel / (vn - 1) : 0.f;
-  thumbShow.t = (screen == SC_LIST && vn > 4 && scrollLeft > 0.f) ? 1.f : 0.f;
+  // 子窗滚动：光标越出 3 行窗口就跟着走，与参考稿的 ks 弹簧同步。
+  if (g && it->kidOf)
+  {
+    const float j = (float)it->kidIdx;
+    if (j < accScroll.t)
+      accScroll.t = j;
+    if (j > accScroll.t + 2.f)
+      accScroll.t = j - 2.f;
+    accScroll.t = clampf(accScroll.t, 0.f, max(0.f, (float)g->subCount - 3.f));
+  }
+  // 滚动条：展开时按子项窗口算，收起时按顶层行数（参考稿的 kn / nTop）。
+  const int nTop = topCount(lvl());
+  const int kn = g ? g->subCount : 0;
+  thumb.t = g ? (it->kidOf && kn > 1 ? (float)it->kidIdx / (float)(kn - 1) : 0.f)
+              : (nTop > 4 ? (float)lvl().sel / (float)(nTop - 1) : 0.f);
+  thumbShow.t = (screen == SC_LIST && (g ? kn > 3 : nTop > 4) && scrollLeft > 0.f) ? 1.f : 0.f;
   tick.t = (toast.x > .8f && toastIcon) ? 1.f : 0.f;
   // 对话框变体图标：卡片展开到 70% 后起划；关闭时 dlg 回落，图标随内容反向擦除。
   dlgTick.t = (screen == SC_DIALOG && dlg.x > .7f) ? 1.f : 0.f;

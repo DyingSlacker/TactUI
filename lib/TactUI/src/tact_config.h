@@ -30,11 +30,11 @@ const int CAP_LEAVES = 38;
 const int CAP_SWITCH_SPRINGS = 24;
 // 展开组子项上限：ALERTS 用满 5 项；高度弹簧按 kidIdx 共用（同一时刻只展开一个组）。
 const int CAP_ACC_KIDS = 5;
-const int CAP_SPRINGS = 84; // 实际注册 81 个（新增 dimS、5 个展开行弹簧），留 3 个余量
+const int CAP_SPRINGS = 85; // 实际注册 82 个（新增 dimS、5 个展开行弹簧、子窗滚动），留 3 个余量
 static_assert(CAP_ITEMS >= 40, "CAP_ITEMS 不足：菜单模型会越界");
 static_assert(CAP_LEAVES >= 30, "CAP_LEAVES 不足：扁平菜单会越界");
 static_assert(CAP_SWITCH_SPRINGS >= 16, "CAP_SWITCH_SPRINGS 不足：开关弹簧会越界");
-static_assert(CAP_SPRINGS >= 80, "CAP_SPRINGS 不足：弹簧注册表会越界");
+static_assert(CAP_SPRINGS >= 82, "CAP_SPRINGS 不足：弹簧注册表会越界");
 
 // 导航层级栈固定深度：不引入堆，也不破坏自检的确定性。
 const int LEVEL_MAX = 4;

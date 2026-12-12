@@ -207,6 +207,9 @@ extern Spring timeDigit;
 extern Spring accRows[CAP_ACC_KIDS];
 // 组外其它行的压暗进度（1 = 40% 密度），与 accRows 同时驱动。
 extern Spring dimS;
+// 组内子窗滚动量（单位：行）。子项多于 3 个时窗口跟随光标，
+// 让展开出来的行始终只占屏内 3 行，与参考稿的 ks 弹簧一致。
+extern Spring accScroll;
 // 当前展开的组（0 = 没有）。
 extern Item *g_accOpen;
 
@@ -323,6 +326,14 @@ inline float rowY(const Level &L, int upto)
   for (int i = 0; i < upto && i < L.count; i++)
     y += rowH(L.items[i]);
   return y;
+}
+// 顶层行数（不含子项），收起状态下的滚动条按它算。
+inline int topCount(const Level &L)
+{
+  int n = 0;
+  for (int i = 0; i < L.count; i++)
+    n += L.items[i]->kidOf ? 0 : 1;
+  return n;
 }
 // 可见行数（展开组的子项只在展开时计入），滚动条据此决定是否出现。
 inline int visCount(const Level &L)

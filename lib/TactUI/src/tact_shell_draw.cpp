@@ -92,25 +92,34 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
     // 完全离屏的行直接跳过：rect() 虽然会裁剪，但 text() 仍要为每行每个亮点
     // 逐列逐位调用它。SYSTEM 有 6 行而屏上只能放 4 行，平时两行白跑上千次。
     // 缩放转场里 rowS 的位移会把离屏行挪进视野，所以 g_Zactive 时不做这个跳过。
-    if (!g_Zactive && (y >= 64.f || y + 12.f <= 0.f))
+    // 子项单独判断：它还要减子窗滚动量，屏幕位置不一定等于 y。
+    if (!m->kidOf && !g_Zactive && (y >= 64.f || y + 12.f <= 0.f))
       continue;
-    // 展开组时组外的行退到 40% 密度：视觉焦点只在展开出来的那几行上。
-    const float f = (active ? 1.f - clamp01(e) : 1.f) *
-                    (g_accOpen && m != g_accOpen ? lerpf(1.f, .4f, dimS.x) : 1.f);
     const int on = active && i == L.sel ? SINK : 0;
-    place(30, y + 8, y / 16.f);
     if (m->kidOf)
     {
-      // 子项：文字缩进 8px，右侧 9×9 复选框；裁剪带让它在展开途中“从父行里露出来”。
+      // 子项：缩进 8px（文字 x+14）、右侧 9×9 复选框，跟随子窗滚动量上移。
+      // 裁剪带下界取父行下沿，所以展开途中它是“从父行下沿长出来”的；
+      // 子项不参与 dimS 压暗（参考稿里组外行才压暗）。
+      const float yy = y - accScroll.x * 16.f;
+      if (!g_Zactive && (yy >= 64.f || yy + 16.f * k <= 0.f))
+        continue;
+      const float pb = rowY(L, i - 1 - m->kidIdx) - L.cam.x + 16.f;
       const int ct = clipTop, cb = clipBottom;
-      clipTop = max(ct, JR(y));
-      clipBottom = min(cb, JR(y + 16.f * k));
-      text(m->n, x + 14 + on, y + 4 + on, 1, 1, f);
-      drawCheck(m, x + 112, y + 3, f);
+      clipTop = max(ct, max(JR(yy), JR(pb)));
+      clipBottom = min(cb, JR(yy + 16.f * k));
+      place(30, yy + 8, yy / 16.f);
+      text(m->n, x + 14 + on, yy + 4 + on, 1, 1);
+      place(110, yy + 8, yy / 16.f);
+      drawCheck(m, x + 112, yy + 3, 1.f);
       clipTop = ct;
       clipBottom = cb;
       continue;
     }
+    // 展开组时组外的行退到 40% 密度：视觉焦点只在展开出来的那几行上。
+    const float f = (active ? 1.f - clamp01(e) : 1.f) *
+                    (g_accOpen && m != g_accOpen ? lerpf(1.f, .4f, dimS.x) : 1.f);
+    place(30, y + 8, y / 16.f);
     text(m->n, x + 6 + on, y + 4 + on, 1, 1, f);
     place(110, y + 8, y / 16.f);
     // OPTS/TIME/NUM 的右侧值都是同一套右对齐绘制，先选字符串再画一次。
@@ -556,7 +565,7 @@ static void drawExpandCard(Item *it, float x, float y, float w, float h, int sin
   rect(x, y, w, h, 1, clampf(fill.x - e * 1.2f));
   DX = JR(sink + (screen == SC_PANEL ? nudge.x * e : 0.f));
   DY = JR(sink);
-  const float row = rowY(lvl(), lvl().sel) - lvl().cam.t;
+  const float row = rowY(lvl(), lvl().sel) - lvl().cam.t - (it->kidOf ? accScroll.x * 16.f : 0.f);
   // intStr 用的是轮转缓冲：必须仍在画标题之前取，字符串内容才和原来一致。
   const char *value = it->kind == K_NUM ? intStr(it->v) : "";
   text(it->n, it->kidOf ? 14.f : lerpf(6, 8, ex), lerpf(row + 4, 7, ex), 1, 2);
@@ -586,7 +595,7 @@ static void drawExpandCard(Item *it, float x, float y, float w, float h, int sin
     else if (it->kind == K_CHECK)
     {
       // 子项在列表里靠右 8px（x=112），卡片接管时也要用同一位置，否则收尾时会横跳。
-      drawCheck(it, it->kidOf ? 112.f : 104.f, row + 3.f, 1.f, true);
+      drawCheck(it, it->kidOf ? 113.f : 104.f, row + 3.f, 1.f, true);
 #if TACT_SELFTEST
       g_dbgSelDrawn = 1;
 #endif

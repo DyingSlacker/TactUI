@@ -46,7 +46,8 @@ void tact_ui_init()
   segX.reset(18.f);
   Spring *zeroSprings[] = {&page, &expand, &show, &press, &toast, &toastMix, &tick, &dlgTick, &nudge,
                            &bar, &grip, &arrow, &thumb, &thumbShow, &wheel, &dlg, &zoom,
-                           &pageA, &ld, &menu, &chartPos, &widgetPos, &shake, &hop, &timeDigit, &dimS};
+                           &pageA, &ld, &menu, &chartPos, &widgetPos, &shake, &hop, &timeDigit, &dimS,
+                           &accScroll};
   for (int i = 0; i < (int)(sizeof(zeroSprings) / sizeof(zeroSprings[0])); i++)
     zeroSprings[i]->reset(0.f);
   for (int i = 0; i < CAP_ACC_KIDS; i++)
@@ -56,6 +57,7 @@ void tact_ui_init()
 
   TACT_APP.buildModel();
   g_accOpen = 0;
+  accScroll.reset(0.f);
   g_depth = 0;
   lvl().items = g_root;
   lvl().count = 8;
@@ -76,7 +78,7 @@ void tact_ui_init()
     addSpring(focusEdges[i]);
   Spring *mainSprings[] = {&fill, &page, &expand, &show, &press, &toast, &toastMix, &tick, &dlgTick, &nudge,
                            &bar, &grip, &arrow, &thumb, &thumbShow, &wheel, &dlg, &zoom,
-                           &pageA, &ld, &menu, &chartPos, &widgetPos, &shake, &segX, &hop, &timeDigit, &dimS,
+                           &pageA, &ld, &menu, &chartPos, &widgetPos, &shake, &segX, &hop, &timeDigit, &dimS, &accScroll,
                            &g_levels[0].cam, &g_levels[1].cam, &g_levels[2].cam, &g_levels[3].cam};
   for (int i = 0; i < (int)(sizeof(mainSprings) / sizeof(mainSprings[0])); i++)
     addSpring(mainSprings[i]);
