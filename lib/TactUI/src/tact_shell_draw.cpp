@@ -52,8 +52,8 @@ static void drawCheck(Item *m, float x, float y, float f, bool inv = false)
 }
 
 // 单选行：与复选行同尺寸的 9×9，面换成 1px 圆环（上下各 5px 横线 + 四角 1px +
-// 左右各 5px 竖线）+ 圆心 3×3 实心点。圆心跨过半程才画：1bpp 上小尺寸缩放
-// 只会糊成一团，宁可硬切；弹簧仍然给“按下→亮起”一点时间差。
+// 左右各 5px 竖线）+ 圆心实心点。圆心与复选的中心块走同一条生长曲线：1px 起、
+// 从中心涨满到 5px（正好填满环内净空），读起来是“点长出来”，不是“点闪一下”。
 static void drawRadio(Item *m, float x, float y, float f, bool inv = false)
 {
   const float c = clampf((m->a->x + m->b->x) / 2.f, 0.f, 1.3f);
@@ -67,8 +67,14 @@ static void drawRadio(Item *m, float x, float y, float f, bool inv = false)
   rect(ix + 7, iy + 1, 1, 1, md, f);
   rect(ix + 1, iy + 7, 1, 1, md, f);
   rect(ix + 7, iy + 7, 1, 1, md, f);
-  if (c > .5f)
-    rect(ix + 3, iy + 3, 3, 3, md, f);
+  // 上限收到 1（复选那边放到 1.3 让中心块能过冲填满内框）：环内净空正好 5×5，
+  // 再大就会和环边粘成一坨，1bpp 上分不出空心/实心。到 5px 后停住，不抖。
+  const int z = JR(5.f * clampf(c, 0.f, 1.f));
+  if (z > 0)
+  {
+    const int o = JR(4.5f - z / 2.f + .01f);
+    rect(ix + o, iy + o, z, z, md, f);
+  }
 }
 
 // 缩放转场里把内容坐标按 rowS 位移到卡片中心。引擎列表/焦点与应用侧曲线页共用。
@@ -620,8 +626,10 @@ static void drawExpandCard(Item *it, float x, float y, float w, float h, int sin
   // 展开/收起期间选中行由这张卡片绘制（drawList 会跳过它）。没有面板的类型
   // 必须自己把行右侧的信息补画出来，否则从面板退回列表、光标马上移到开关行时，
   // 开关会消失到 expand 落回 0.002 为止——也就是几百毫秒。
-  if (it->kind == K_SWITCH || it->kind == K_CHECK || it->kind == K_GROUP ||
-      it->kind == K_ACC || it->kind == K_INFO)
+  // K_RADIO 必须在这张表里：展开/收起期间选中行由卡片绘制（drawList 会跳过它），
+  // 少了它，选中的那一行在开合途中圆环会整个消失几百毫秒。
+  if (it->kind == K_SWITCH || it->kind == K_CHECK || it->kind == K_RADIO ||
+      it->kind == K_GROUP || it->kind == K_ACC || it->kind == K_INFO)
   {
     const int sdx = DX, sdy = DY;
     DX = DY = 0; // 行内开关/箭头不跟 SINK 位移，和 drawList 的取位保持一致

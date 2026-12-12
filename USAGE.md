@@ -111,8 +111,8 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
 | `time(n, h, m)` | `K_TIME` | 时/分两段调整 |
 | `group(n, sub, cnt)` | `K_GROUP` | 进入子列表（嵌套最多 4 层） |
 | `acc(n, sub, cnt)` | `K_ACC` | 展开式分组：子项在父行下方原地长出，**子项须紧跟父项放进同一 items 数组**；上限 5 项 |
-| `check(n, on)` | `K_CHECK` | 复选行（9×9 方框 + 中心实心块），切换不弹 toast |
-| `radio(n, on)` | `K_RADIO` | 单选行（9×9 圆环 + 圆心点）。放进 `acc()` 即成单选组：组内互斥、恒有且只有一项选中，父行计数显示“第几项/3”；按已选项不取消、不回调 |
+| `check(n, on)` | `K_CHECK` | 复选行（9×9 方框 + 中心实心块，选中时中心块从 1px 涨满到 5px）；引擎不自动弹提示 |
+| `radio(n, on)` | `K_RADIO` | 单选行（9×9 圆环 + 圆心点，圆心走同一条生长曲线）。放进 `acc()` 即成单选组：组内互斥、恒有且只有一项选中，**父行不显示计数**；按已选项不取消、不回调 |
 | `radioGroup(n, sub, labels, vals, cnt, defIdx)` | — | 带**语义值**的重载：`vals[i]` 是第 i 项的值（落盘/上报用这个，不用下标）。往组里插一项不会让旧存档指错人 |
 | `radioGroup(n, sub, labels, cnt, defIdx)` | — | 单选组快捷构造：一次建好 `cnt` 个 `radio()` + 父 `acc()`，并**自动** `leaf()` 各子项；`defIdx` 是默认选中项（越界/负数落到第一项）。`sub` 由调用方提供，子项仍须紧跟父项放进 items 数组 |
 | `dialog(title, body, kind, ok=0, cancel=0)` | `K_DIALOG` | 确认对话框（变体见下） |
@@ -146,15 +146,16 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
 **展开组**（`acc` + `check`）：父行原地展开，不换层。子项必须**紧随父项**放在
 同一个 items 数组里（如 `{VOLUME, KEY TONE, ALERTS, TEMP, ..., UPDATE, VIBRATE}`，
 子项紧跟父项、后面的普通行排在子项之后，`count` 计入全部行），
-`acc()` 会回填 `kidOf/kidIdx`。父行右侧的计数按组类型取义：复选组是“已勾选/总数”，
-单选组（子项全是 `radio()`）是“第几项/总数”，未选中显示 0——两者共用同一块
-`n/N` 文本与同一个右对齐位置。
+`acc()` 会回填 `kidOf/kidIdx`。父行右侧的计数**只有复选组有**（“已勾选/总数”）：
+单选组的选中态在圆环上本来就看得见，再写个“2/3”既多余、又容易和 `value()`
+返回的语义值（10/20/30）混。想拿单选组的序号用 `getIndex()`，拿值用 `value()`。
 展开时五根子项高度弹簧用**同一组参数**（响应 `.34`、
 阻尼 `.76`），整组是一个等高块，被一条水平直边从父行下沿“推”出来：裁剪带下界
 取父行下沿、上界取 `行顶 + 16*k`，各行等高且行距正好等于这个高度，五条带首尾相接，
 所以揭示边是一条直线，不是逐行参差的阶梯。组外行压暗到 40% 密度；父行右侧从
-`>` 变成 5 点 `v` 并显示 `n/5`（`/` 已在 5×7 字库内），左侧画引导条（长度随子项
-高度累加，上限 48px）；光标直接落到第一个子项，BACK 收起并回到父行。收起用 `.19`
+`>` 变成 5 点 `v`（复选组同时显示 `n/5`，`/` 已在 5×7 字库内；单选组不报数字），
+左侧画引导条（长度随子项高度累加，上限 48px）；光标直接落到第一个子项，
+BACK 收起并回到父行。收起用 `.19`
 临界阻尼，子项行高在光标落回父行前归零。同一时刻只展开一个组（`g_accOpen`）。
 父行文字仍是 `x+6`（与普通行同一条左基线），**引导条画在 `x+6`**——和文字首列
 同一列，竖着长在标题文字正下方；它原本是 `x+5`，挂在字形左缘外面一像素，看起来
@@ -260,7 +261,7 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
 | --- | --- |
 | 每帧都要用的值（动效速度、对比度、反相、图标开关…） | 读值钩子 `motion()/brightness()/invert()/calm()/autoSleep()/iconOn()`，引擎每帧拉一次 |
 | “发生了变化”这件事（写 NVS、下发外设、上报） | `changed(it)`，一次真正变化一次调用 |
-| 要提示用户 | 在 `changed` 里调 `tact_notify("SAVED", TACT_TOAST_CHECK)`（入队，下一帧 update 展开） |
+| 要提示用户 | 在 `changed` 里调 `tact_notify("SAVED", TACT_TOAST_CHECK)`（入队，下一帧 update 展开）。demo 对单选/复选**每次变化**都弹一条：`key:值`，单选再带 `序号/总数`（见 `changeText()`，值取自 `tact::value()`、key 取自 `user`） |
 
 引擎侧保证：
 
@@ -494,7 +495,7 @@ for (;;) {
 | 小组件脚本 `runWidgetScript()` | `WSEG` / `WALL` / `WIDGET` | 多屏翻页（临时切 4 屏） |
 | toast 图标脚本 `runToastIconScript()` | `TSEG` / `TALL` / `TOAST` | 四种图标 + 外部通知路径 |
 | 对话框脚本 `runDialogScript()` | `DSEG` / `DALL` / `DIALOG` | 四种对话框变体 |
-| 单选组脚本 `runRadioScript()` | `RSEG` / `RALL` / `RADIO` / `SET` | DISPLAY → THEME：展开、选中态从 LIGHT 搬到 DARK 再搬回、重复按同一项不回调、BACK 收起；`onsBad` 要求组内选中项数逐帧恒为 1（互斥），`cb` 必须是 `1,2,2`（两次真实变化各回调一次、第三次不回调），`app` 是应用侧计数，必须同为 2；收尾另跑写入门面（`SET`）：`setValue` 按语义值选（真变化返回 1、重复设同值返回 0）、`setOn/setNum` 各回调一次、两个 `Quiet` 不回调、`restoreDone()` **不产生 `changed`**（`cb` 必须 `2→5→5`）且 `restored()` 恰好一次（`r=1`）；`v` 要求组值与子项值相等（`10,10`）且开关/数值同源（`0,55`），`setValue(x, value(x))` 必须全部返回 0（自反），表里没有的值被拒绝，`fault` 必须为 0。最后一段 `FAULT` 验证兜底路径：`put` 放不下时一个不写（`put=1`）、项池溢出不再改最后一个合法项（`items=1,keep=1`）、弹簧池溢出后 `a/b` 仍是两根不同弹簧（`spring=1,two=1`），`fault` 必须是 `69`（=1+4+64） |
+| 单选组脚本 `runRadioScript()` | `RSEG` / `RALL` / `RADIO` / `SET` | DISPLAY → THEME：展开、选中态从 LIGHT 搬到 DARK 再搬回、重复按同一项不回调、BACK 收起；`onsBad` 要求组内选中项数逐帧恒为 1（互斥），`cb` 必须是 `1,2,2`（两次真实变化各回调一次、第三次不回调），`app` 是应用侧计数，必须同为 2；收尾另跑写入门面（`SET`）：`setValue` 按语义值选（真变化返回 1、重复设同值返回 0）、`setOn/setNum` 各回调一次、两个 `Quiet` 不回调、`restoreDone()` **不产生 `changed`**（`cb` 必须 `2→5→5`）且 `restored()` 恰好一次（`r=1`）；`v` 要求组值与子项值相等（`10,10`）且开关/数值同源（`0,55`），`setValue(x, value(x))` 必须全部返回 0（自反），表里没有的值被拒绝，`fault` 必须为 0。最后一段 `FAULT` 验证兜底路径：`put` 放不下时一个不写（`put=1`）、项池溢出不再改最后一个合法项（`items=1,keep=1`）、弹簧池溢出后 `a/b` 仍是两根不同弹簧（`spring=1,two=1`），`fault` 必须是 `69`（=1+4+64）。`msg=1` 校验回调提示文案（`MSG` 行打印在 `FAULT` 之前，只格式化不上屏）：单选子项必须格式化出 `THEME:10 1/3`，普通项必须是 `BRIGHT:55` |
 | 展开组脚本 `runAccScript()` | `ASEG` / `AALL` / `ACC` | SOUND → ALERTS：展开、逐行长出、复选切换、BACK 收起；`A_COLLAPSE` 段锁住收起动画，`closeFrames` 要求子项行高有中间过程（一帧闪没会判 FAIL）；`A_NOTITLE` 段在展开态按 UP，`parentHits` 必须为 0（光标回不到标题行）；`lag` 必须为 0（子项已长出一成而相机还没动 = 两段式）；`spread` 必须为 0（五根行高逐帧全等，把逐行错开加回来就会涨到几十上百） |
 
 当前基线与比对规则见 [README.md](README.md)“像素等价比对自检”，每次基线变更的

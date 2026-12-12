@@ -264,19 +264,49 @@ static void appDlgResult(const Item *it, int choice)
   }
 }
 
+// 回调提示文案：所有控件同一张脸——名字取 user（没挂就退回 n），值取 tact::value()。
+// 单选子项再带上“组内第几项/共几项”，一眼能和屏上的圆环位置对上。
+// 字库只有 A-Z 0-9 和 . : > / ?，所以 key 转大写、分隔符只用 ':'（'=' 没有字形）。
+static const char *changeText(const Item *it)
+{
+  static char buf[24];
+  const bool radio = it->kind == tact::K_RADIO;
+  const char *src = radio && it->kidOf ? it->kidOf->n : (const char *)it->user;
+  if (!src)
+    src = it->n;
+  char key[10];
+  int i = 0;
+  for (; src[i] && i < 9; i++)
+    key[i] = (src[i] >= 'a' && src[i] <= 'z') ? (char)(src[i] - 'a' + 'A') : src[i];
+  key[i] = 0;
+  if (radio && it->kidOf)
+    snprintf(buf, sizeof buf, "%s:%d %d/%d", key, tact::value(it), it->kidIdx + 1,
+             it->kidOf->subCount);
+  else
+    snprintf(buf, sizeof buf, "%s:%d", key, tact::value(it));
+  return buf;
+}
+
 // 设置提交回调：引擎在“值真的变了”的提交点调一次（开关/复选/单选/数值/时间/
 // 选项，以及 resetAll 的整批复位 it = nullptr）。真机上这里做副作用——写 NVS、
 // 下发外设、上报状态；要提示用户请用 tact_notify()（入队），不要在这里 say()：
 // 回调发生在输入阶段，直接弹浮窗等于重入。
-// 本 demo 只累计次数，自检脚本用它证明“一次变化只回调一次”。
+// 本 demo 除了自检计数，还给单选/复选弹一条 toast，把回调拿到的“是谁、值多少”
+// 直接打在屏上（文案见 changeText）。
 static void appChanged(const Item *it)
 {
+#if TACT_SELFTEST
+  g_changes++;
+#endif
   // 真机上这一段就够——所有控件同一张脸，不用按 kind 分支：
   //   if (!it) { markAllDirty(); return; }     // 整批复位：改动要写回存储
   //   saveSetting(it->user, tact::value(it));  // user 是构造时挂的稳定 key
-  (void)it;
-#if TACT_SELFTEST
-  g_changes++;
+  if (!it || (it->kind != tact::K_RADIO && it->kind != tact::K_CHECK))
+    return;
+  // 自检固件不弹：toast 会盖住后面若干帧，冻结哈希就不再是纯绘制结果了。
+  // 文案本身由 FAULT 段前的 MSG 单独校验（只格式化、不产生像素）。
+#if !TACT_SELFTEST
+  tact_notify(changeText(it), it->on ? TACT_TOAST_CHECK : TACT_TOAST_NONE);
 #endif
 }
 
@@ -709,6 +739,8 @@ int tact_demo_restores() { return g_restores; }
 Item *tact_demo_theme() { return g_theme; }
 Item *tact_demo_invert() { return g_invert; }
 Item *tact_demo_bright() { return g_bright; }
+// 仅自检固件：回调提示文案（FAULT 段校验 toast 内容，只格式化、不上屏）。
+const char *tact_demo_change_text(const Item *it) { return changeText(it); }
 // 仅自检固件：临时切换小组件屏数（runWidgetScript 用），正常固件不编译。
 void tact_demo_widgets(int n) { demoWidgets = n; }
 // 仅自检固件：弹一条指定图标的 toast（runToastIconScript 用）。

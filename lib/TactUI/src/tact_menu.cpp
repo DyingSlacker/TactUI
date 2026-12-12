@@ -170,11 +170,13 @@ void normalizeRadios()
 }
 const char *accCount(const Item *g)
 {
+  // 复选组报“已勾选/总数”。单选组不报数字：组内恒有一个勾、圆环上已经看得见，
+  // 右边直接留给展开箭头；而且“第几项”容易跟 value() 的语义值（10/20/30）混。
+  // 返回空串而不是 nullptr：绘制端照旧 width()+text()，空串自然不落一个像素。
+  if (accRadio(g))
+    return "";
   char *p = scratch<ScratchId::ACC, 8>();
-  // 复选组报“已勾选/总数”；单选组报“第几项/总数”（1 起，未选中显示 0）。
-  // 两者都用 n/N 的同一块缓冲，绘制端不必区分。
-  const int n = accRadio(g) ? accSel(g) + 1 : accOns(g);
-  snprintf(p, 8, "%d/%d", n, g->subCount);
+  snprintf(p, 8, "%d/%d", accOns(g), g->subCount);
   return p;
 }
 Item *newDlg(const char *title, const char *body, int kind, const char *ok, const char *cancel)

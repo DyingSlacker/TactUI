@@ -41,6 +41,7 @@ int tact_demo_restores();
 tact::Item *tact_demo_theme();
 tact::Item *tact_demo_invert();
 tact::Item *tact_demo_bright();
+const char *tact_demo_change_text(const tact::Item *it);
 }
 namespace {
 struct SelftestEv { int f; TactKey k; bool down; };
@@ -706,10 +707,20 @@ static void runFaultScript()
   const bool springFlag = (tact::modelFault() & 4) != 0;
   const bool twoSprings = sw[0]->a != sw[0]->b && sw[3]->a != sw[3]->b;
 
-  const bool ok = putBlocked && itemsFlag && keptLast && keptLive && springFlag && twoSprings;
-  Serial.printf("FAULT:%s(put=%d,items=%d,spring=%d,keep=%d,keepAll=%d,two=%d,fault=%d)\r\n",
+  // 4) 回调提示文案：单选子项带“组名:语义值 序号/总数”，普通项只有“key:值”。
+  //    只格式化不上屏，所以不产生任何像素；toast 本身在自检固件里是关掉的。
+  char msgR[24];
+  const char *mr = tacti::tact_demo_change_text(th->sub[0]);
+  snprintf(msgR, sizeof msgR, "%s", mr ? mr : "");
+  const char *mn = tacti::tact_demo_change_text(br);
+  const bool msgOk = strstr(msgR, "THEME:10 1/3") != 0 && strstr(mn, "BRIGHT:") != 0;
+  Serial.printf("MSG:%s(%s|%s)\r\n", msgOk ? "OK" : "FAIL", msgR, mn);
+
+  const bool ok = putBlocked && itemsFlag && keptLast && keptLive && springFlag && twoSprings &&
+                  msgOk;
+  Serial.printf("FAULT:%s(put=%d,items=%d,spring=%d,keep=%d,keepAll=%d,two=%d,msg=%d,fault=%d)\r\n",
                 ok ? "OK" : "FAIL", putBlocked, itemsFlag, springFlag, keptLast, keptLive,
-                twoSprings, tact::modelFault());
+                twoSprings, msgOk, tact::modelFault());
 }
 
 static void runSelftest()
