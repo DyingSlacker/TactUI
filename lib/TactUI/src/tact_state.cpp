@@ -54,6 +54,7 @@ Spring *g_springs[CAP_SPRINGS];
 int g_nsprings = 0;
 // 提交回调的累计次数（冷启动清零）：自检用它证明“一次变化只回调一次”。
 int g_changeCalls = 0;
+uint8_t g_modelFault = 0;
 
 uint8_t fb[128 * 64];
 int clipL = 0, clipR = 128, clipTop = 0, clipBottom = 64;
@@ -62,7 +63,7 @@ int SLIDE_Y = 0;
 
 const TactGlyph *g_glyphMap[128];
 
-Item *g_root[8];
+Item *g_root[ROOT_COUNT];
 Item *g_leaves[CAP_LEAVES];
 int g_nleaves = 0;
 Spring g_switchSprings[CAP_SWITCH_SPRINGS];

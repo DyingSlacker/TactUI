@@ -68,12 +68,20 @@ struct TactApp
   // 约定（引擎侧保证）：
   //   1. 值先写入模型、回调后调用，所以回调里读到的一定是新值；
   //   2. 一次真正变化只调一次；重复按同一项（值没变）、越界轻推都不会调；
-  //   3. 在按键处理的输入阶段同步调用，一帧最多一次；
+  //   3. 在按键处理的输入阶段同步调用：同一个提交点一帧内只调一次。同一帧里
+  //      连按两次是两次真实的按键沿、两次真实的变化，会各回调一次；
   //   4. 回调里不要改模型/光标/层级，也不要弹 toast —— 要提示用户请用
   //      tact_notify()（入队，由下一帧 update 展开），避免重入输入阶段。
   void (*changed)(const tact::Item *it);
 };
 
 extern const TactApp TACT_APP;
+
+// TACT_APP 是**按位置**初始化的（见 src/demo_app.cpp 的 {buildModel, appInit, ...}）。
+// 中间插一个同类型函数指针不会报错，而是让后面整串静默错位——症状是“某个钩子
+// 被隔壁函数顶掉”，而且只有到那一页才看得见。把字段数钉死，加字段就必须同时
+// 改这张表和断言。
+static_assert(sizeof(TactApp) == 20 * sizeof(void *),
+              "TactApp 字段数变了：同步更新 demo_app.cpp 的 TACT_APP 初始化列表与本断言");
 
 } // namespace tacti

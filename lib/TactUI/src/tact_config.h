@@ -18,8 +18,10 @@ extern const float POP, BOUNCY, SOFT;
 extern const float SCROLL_RESP, SCROLL_DAMP;
 // 展开组开合：相机一次换位两行（32px），列表滚动的 .28/.55 会冲过头三四像素
 // 再晃四十多帧，肉眼就是“整页在抖”，所以换成近临界阻尼一次滑到位。
-// 卡片四边在滑行期间也用这一组参数：目标同为整段位移，动力学一致才会逐帧
-// 重合，光标才黏得住它高亮的那一行。
+// **只换 cam 自己的参数**：卡片四边一律走静止目标值（anchorListAt 的 rowYT+cam.t）
+// 与列表常态的 MOVE/BOUNCY，不跟着这组参数走。曾经让卡片在滑行期间也换成
+// GLIDE：卡片去追一个自己也在动的目标，落后十几像素、整段开合都在慢慢滑，
+// 读起来就是“光标发飘”。这条别改回去。
 extern const float GLIDE_RESP, GLIDE_DAMP;
 extern const int SHADOW;
 
@@ -32,6 +34,8 @@ extern const float BOUNCE;
 // 避免后续扩展菜单时悄悄踩坏相邻静态数据。
 // 实测（native-check/count.exe）：items 48 / leaves 37 / 开关弹簧 30 / 弹簧 93。
 // 每次扩菜单先跑一遍 count，再回填这里的数字，别靠心算。
+// 根图标数：g_root 数组与栈底 lvl().count 共用，免得 8 这个数字散在三个文件里。
+const int ROOT_COUNT = 8;
 const int CAP_ITEMS = 56;
 const int CAP_LEAVES = 44;
 const int CAP_SWITCH_SPRINGS = 32;

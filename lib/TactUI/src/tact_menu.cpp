@@ -17,7 +17,12 @@ Item *mk(const char *n, Kind k)
 {
   // 容量保护：static_assert 已保证当前模型不越界，这里防后续扩展时悄悄踩坏相邻静态数据。
   if (g_nitems >= CAP_ITEMS)
+  {
+    // 池满：后续每一项都会拿到同一个槽、字段互相覆盖（屏幕上表现为“两项共用一个
+    // 值”“改 A 变了 B”）。宁愿返回最后一槽也不越界写，但必须留下证据。
+    g_modelFault |= MF_ITEMS;
     return &g_items[CAP_ITEMS - 1];
+  }
   Item *it = &g_items[g_nitems++];
   // 池槽位复用：先清掉上一轮 buildModel 的残留字段（info/v/on/a/b/sub 等），
   // 否则重复 tact_ui_init() 且模型结构变化时旧值会漏进新项。
@@ -46,7 +51,9 @@ Item *newSw(const char *n, bool on)
   }
   else
   {
-    it->a = it->b = &g_switchSprings[CAP_SWITCH_SPRINGS - 1]; // 容量保护，避免越界写
+    // 容量保护：多个开关共用最后一根弹簧，切一个全部同步动。置位留证。
+    it->a = it->b = &g_switchSprings[CAP_SWITCH_SPRINGS - 1];
+    g_modelFault |= MF_SWSPRING;
   }
   *it->a = Spring(on ? 1.f : 0.f, MOVE, BOUNCY);
   *it->b = Spring(on ? 1.f : 0.f, MOVE, BOUNCY);
@@ -55,7 +62,9 @@ Item *newSw(const char *n, bool on)
 Item *newOpts(const char *n, const char **opts, int cnt)
 {
   Item *it = mk(n, K_OPTS);
-  cnt = clampi(cnt, 0, 3); // opts 固定 3 槽，公共 API 传入越界值会踩坏相邻字段
+  if (cnt < 0 || cnt > 3)
+    g_modelFault |= MF_OPTS; // opts 固定 3 槽，公共 API 传入越界值会踩坏相邻字段
+  cnt = clampi(cnt, 0, 3);
   it->optc = cnt;
   for (int i = 0; i < cnt; i++)
     it->opts[i] = opts[i];
@@ -81,11 +90,17 @@ Item *newGroup(const char *n, Item **sub, int cnt)
 Item *newAcc(const char *n, Item **sub, int cnt)
 {
   Item *it = mk(n, K_ACC);
-  cnt = clampi(cnt, 0, CAP_ACC_KIDS); // 弹簧按 kidIdx 索引，越界会踩到 dimS
+  if (cnt < 0 || cnt > CAP_ACC_KIDS)
+    g_modelFault |= MF_ACC; // 弹簧按 kidIdx 索引，越界会踩到 dimS
+  cnt = clampi(cnt, 0, CAP_ACC_KIDS);
   it->sub = sub;
   it->subCount = cnt;
   for (int k = 0; k < cnt; k++)
   {
+    // 组类型按首项嗅探（accRadio），组内混用 check/radio 会让“单选互斥”
+    // 把复选勾一起清掉。这种组没有合理解释，构造期就记一笔。
+    if (k > 0 && sub[k]->kind != sub[0]->kind)
+      g_modelFault |= MF_ACC;
     sub[k]->kidOf = it;
     sub[k]->kidIdx = (uint8_t)k;
   }
@@ -104,6 +119,41 @@ Item *newRadio(const char *n, bool on)
   Item *it = newSw(n, on);
   it->kind = K_RADIO;
   return it;
+}
+// 单选互斥：把选中态搬到 it 上。只改模型、不回调——用户按键（confirm 的 K_RADIO
+// 分支）与程序设值（tact::setIndex）共用这一份，两条路径的动画和回调才一致。
+void selectRadio(Item *it)
+{
+  if (!it)
+    return;
+  if (it->kidOf)
+    for (int k = 0; k < it->kidOf->subCount; k++)
+      if (it->kidOf->sub[k]->kind == K_RADIO)
+        it->kidOf->sub[k]->on = false;
+  it->on = true;
+}
+// 单选组不变式：组内恒有且只有一项 on。归一化只在下标最小者上保留，全关则落到
+// 第一项（单选不允许空）。demo 的 THEME 恰好一项 → 这里不改任何东西。
+void normalizeRadios()
+{
+  for (int i = 0; i < g_nitems; i++)
+  {
+    Item *g = &g_items[i];
+    if (g->kind != K_ACC || !accRadio(g))
+      continue;
+    int keep = -1;
+    for (int k = 0; k < g->subCount; k++)
+    {
+      if (!g->sub[k]->on)
+        continue;
+      if (keep < 0)
+        keep = k;
+      else
+        g->sub[k]->on = false;
+    }
+    if (keep < 0)
+      g->sub[0]->on = true;
+  }
 }
 const char *accCount(const Item *g)
 {
@@ -126,7 +176,16 @@ Item *newDlg(const char *title, const char *body, int kind, const char *ok, cons
     it->btnCancel = "CANCEL"; // 询问默认两键；其余变体默认单键
   return it;
 }
-void addLeaf(Item *it) { if (g_nleaves < CAP_LEAVES) g_leaves[g_nleaves++] = it; }
+void addLeaf(Item *it)
+{
+  if (g_nleaves >= CAP_LEAVES)
+  {
+    // 进不了叶子表 = 弹簧不跟随 on 变化、resetAll 也不会复位它。
+    g_modelFault |= MF_LEAVES;
+    return;
+  }
+  g_leaves[g_nleaves++] = it;
+}
 
 // 唯一的回调出口：先计数（自检据此验证“一次变化只回调一次”），再交给应用。
 // 放在模型侧而不是绘制侧，是为了保证“回调发生时模型已经是新值，但屏幕还是旧帧”：
@@ -134,7 +193,9 @@ void addLeaf(Item *it) { if (g_nleaves < CAP_LEAVES) g_leaves[g_nleaves++] = it;
 // （入队，由 update 在下一帧展开），不能在这里直接 say()，否则会重入输入阶段。
 void commit(Item *it)
 {
-  g_changeCalls++;
+#if TACT_SELFTEST
+  g_changeCalls++; // 自检计数器：不该进正式固件的热路径
+#endif
   if (TACT_APP.changed)
     TACT_APP.changed(it);
 }
@@ -159,8 +220,74 @@ void resetAll()
     else if (it->kind == K_SWITCH || it->kind == K_CHECK || it->kind == K_RADIO)
       it->on = it->defv != 0;
   }
+  // 复位后单选组可能变成“两项都 on”或“全 off”（默认值配错就会这样），兜一层。
+  normalizeRadios();
   // 整批复位只报一次（it = 0）：应用要重读的是“全部设置”，逐项回报没有意义。
   commit(0);
+}
+
+// ---------------------------------------------------------------------------
+// 写入门面：程序改值必须和用户按键走同一条模型变更路径，否则会出现
+// “程序设的值不动画、不回调，用户点的值才动”的两套行为。
+// notify = false 只改模型不回调，供冷启动批量恢复；末尾由 restoreDone()
+// 统一走一次 commit(0)（与 resetAll 的“整批变化”是同一个语义）。
+// ---------------------------------------------------------------------------
+bool setOn(Item *it, bool on, bool notify)
+{
+  if (!it)
+    return false;
+  if (it->kind == K_RADIO)
+  {
+    // 单选组不允许空；已经是它就不算变化（与按 OK 落在已选项上同一判据）。
+    if (!on || it->on)
+      return false;
+    selectRadio(it);
+    if (notify)
+      commit(it);
+    return true;
+  }
+  if (it->kind != K_SWITCH && it->kind != K_CHECK)
+    return false;
+  if (it->on == on)
+    return false;
+  it->on = on;
+  if (notify)
+    commit(it);
+  return true;
+}
+bool setNum(Item *it, int v, bool notify)
+{
+  if (!it || it->kind != K_NUM)
+    return false;
+  v = clampi(v, 0, 100); // 与数值面板同一范围（步进 5 是面板的手感，不是模型约束）
+  if (it->v == v)
+    return false;
+  it->v = v;
+  if (notify)
+    commit(it);
+  return true;
+}
+bool setOpt(Item *it, int i, bool notify)
+{
+  if (!it || it->kind != K_OPTS || i < 0 || i >= it->optc)
+    return false;
+  if (it->i == i)
+    return false;
+  it->i = i;
+  if (notify)
+    commit(it);
+  return true;
+}
+bool setIndex(Item *g, int i, bool notify)
+{
+  if (!g || g->kind != K_ACC || !accRadio(g) || i < 0 || i >= g->subCount)
+    return false;
+  if (g->sub[i]->on)
+    return false;
+  selectRadio(g->sub[i]);
+  if (notify)
+    commit(g->sub[i]);
+  return true;
 }
 
 // ---------------------------------------------------------------------------

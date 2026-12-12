@@ -39,7 +39,7 @@ def main():
             continue
         text = raw.decode("utf-8", "replace").rstrip("\r\n")
         lines.append(text)
-        if text.startswith("RADIO:"):  # 最后一段（单选组）收尾
+        if text.startswith("SET:"):  # 最后一段（写入门面）收尾
             break
     s.close()
 
@@ -49,7 +49,7 @@ def main():
     for l in lines:
         if l.startswith(("ALL:", "TAIL:", "FALL:", "WALL:", "TALL:", "DALL:", "AALL:", "RALL:",
                          "LEVELS:", "NEST:", "SWITCH:", "WIDGET:", "TOAST:", "DIALOG:", "ACC:",
-                         "RADIO:")):
+                         "RADIO:", "SET:")):
             print(l)
 
 

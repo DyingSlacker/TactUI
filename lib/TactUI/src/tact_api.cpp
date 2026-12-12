@@ -56,13 +56,17 @@ void tact_ui_init()
     g_levels[d].cam.reset(0.f);
 
   g_changeCalls = 0;
+  g_modelFault = MF_NONE; // 每次冷启动重新统计本轮模型构建的问题
   TACT_APP.buildModel();
+  // 单选组不变式：默认值写错（两项 true / 全 false）在这里兜住。demo 的 THEME
+  // 恰好一项选中 → 本次调用不改任何字段，冻结哈希不受影响。
+  normalizeRadios();
   g_accOpen = 0;
   accScroll.reset(0.f);
   camGlide = false;
   g_depth = 0;
   lvl().items = g_root;
-  lvl().count = 8;
+  lvl().count = ROOT_COUNT;
   lvl().sel = 0;
   lvl().cam = Spring(0, SCROLL_RESP, SCROLL_DAMP);
 
@@ -188,7 +192,7 @@ int tact_level_selftest()
   int fail = 0;
   g_depth = 0;
   lvl().items = g_root;
-  lvl().count = 8;
+  lvl().count = ROOT_COUNT;
   lvl().sel = 3;
   lvl().cam = Spring(0, SCROLL_RESP, SCROLL_DAMP);
   if (g_depth != 0 || cur() != g_root[3])
@@ -221,7 +225,7 @@ int tact_level_selftest()
   // 恢复初始层，避免影响后续测试/运行。
   g_depth = 0;
   lvl().items = g_root;
-  lvl().count = 8;
+  lvl().count = ROOT_COUNT;
   lvl().sel = 0;
   lvl().cam = Spring(0, SCROLL_RESP, SCROLL_DAMP);
   return fail;
@@ -289,6 +293,13 @@ void tact_selftest_acc(int *o)
     }
     o[7] = (int)((hi - lo) * 1000.f);
   }
+}
+
+// 模型构建探针：容量/一致性故障位，0 = 正常。自检在每次 tact_ui_init 之后读它，
+// 任何一处池溢出或组类型混用都会让这一项非 0（以前是静默兜底，看不出来）。
+int tact_selftest_model()
+{
+  return (int)g_modelFault;
 }
 
 // 单选组探针：展开组内选中项数量（必须恒为 1）、选中项下标（-1 = 没有）、

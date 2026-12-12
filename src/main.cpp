@@ -21,6 +21,8 @@
 // 可用于“重构前后像素/动画等价”的自动比对。
 // ---------------------------------------------------------------------------
 #if TACT_SELFTEST
+#include "tact_model.h" // 写入门面（tact::setIndex/setOn/...）只在自检里用到
+
 int tact_level_selftest(); // 定义在 lib/TactUI/src/tact_api.cpp，仅自检固件提供
 void tact_selftest_state(int *o);
 void tact_selftest_widget(int *o);
@@ -28,7 +30,17 @@ void tact_selftest_toast(int *o);
 void tact_selftest_dialog(int *o);
 void tact_selftest_acc(int *o);
 void tact_selftest_radio(int *o);
-namespace tacti { void tact_demo_widgets(int n); void tact_demo_toast(int icon); void tact_demo_dialog(int kind); int tact_demo_changes(); } // 定义在 src/demo_app.cpp，仅自检固件提供
+int tact_selftest_model();
+// 定义在 src/demo_app.cpp，仅自检固件提供
+namespace tacti {
+void tact_demo_widgets(int n);
+void tact_demo_toast(int icon);
+void tact_demo_dialog(int kind);
+int tact_demo_changes();
+tact::Item *tact_demo_theme();
+tact::Item *tact_demo_invert();
+tact::Item *tact_demo_bright();
+}
 namespace {
 struct SelftestEv { int f; TactKey k; bool down; };
 static SelftestEv s_ev[320];
@@ -603,6 +615,41 @@ static void runRadioScript()
   Serial.printf("RADIO:%s(open=%d,onsBad=%d,cb=%d,%d,%d,sel=%d,%d,app=%d)\r\n",
                 ok ? "OK" : "FAIL", openSeen, onsBad, cb1, cb2, cb3, sel1, sel2,
                 tacti::tact_demo_changes());
+
+  // -------------------------------------------------------------------------
+  // 写入门面：程序改值必须和用户按键走同一条路——同一份互斥、同一套判重、
+  // 同一个 commit 出口。这一段跑在像素循环之后，不参与 RALL 哈希，只验证
+  // 返回值、引擎回调计数、以及“静默批 + 一次收尾”的语义。
+  // -------------------------------------------------------------------------
+  tact::Item *th = tacti::tact_demo_theme();
+  tact::Item *inv = tacti::tact_demo_invert();
+  tact::Item *br = tacti::tact_demo_bright();
+  int st2[4];
+  tact_selftest_radio(st2);
+  const int cbBase = st2[2]; // 前面脚本的两次真实选择
+
+  const bool w1 = tact::setIndex(th, 2); // LIGHT -> AUTO：真变化，回调一次
+  const bool w2 = tact::setIndex(th, 2); // 同一个值：返回 0、不回调
+  const bool w3 = tact::setOn(inv, true); // 开关置真，回调一次
+  const bool w4 = tact::setNum(br, 55);   // 数值面板同一条路（80 -> 55），回调一次
+  // 静默批：只改模型，不回调（冷启动从 NVS 恢复就长这样）
+  const bool q1 = tact::setIndexQuiet(th, 0); // AUTO -> DARK
+  const bool q2 = tact::setOnQuiet(inv, false);
+  tact_selftest_radio(st2);
+  const int cbQuiet = st2[2]; // 必须仍是 cbBase + 3
+  tact::restoreDone();        // 整批恢复收尾：只报一次 it = nullptr
+  tact_selftest_radio(st2);
+  const int cbDone = st2[2]; // 必须 = cbQuiet + 1
+  const int selEnd = tact::getIndex(th);
+  const int fault = tact_selftest_model();
+
+  // app 侧计数：2（脚本）+ w1 + w3 + w4 + restoreDone = 6
+  const bool wok = w1 && !w2 && w3 && w4 && q1 && q2 &&
+                   cbQuiet == cbBase + 3 && cbDone == cbQuiet + 1 &&
+                   selEnd == 0 && fault == 0 && tacti::tact_demo_changes() == 6;
+  Serial.printf("SET:%s(w=%d,%d,%d,%d,q=%d,%d,cb=%d,%d,%d,sel=%d,fault=%d,app=%d)\r\n",
+                wok ? "OK" : "FAIL", w1, w2, w3, w4, q1, q2, cbBase, cbQuiet, cbDone,
+                selEnd, fault, tacti::tact_demo_changes());
 }
 
 static void runSelftest()

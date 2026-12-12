@@ -54,15 +54,12 @@ static void buildModel()
   Item *invert = g_invert = newSw("INVERT", false);
   Item *mode = newOpts("MODE", modeOpts, 3);
   // 单选组：与 ALERTS 同一套展开机制，只是子项互斥（选中一项其余清零）。
-  // 子项同样必须紧跟父项放进同一个 items 数组（4..6），父行右测显示“第几项/3”。
+  // radioGroup 一次建好 3 个圆环行 + 父项，并自动进叶子表（不用逐个 addLeaf）；
+  // 子项仍要按展开组约定紧跟父项放进同一个 items 数组（4..6）。
   static Item *themeSub[3];
   static const char *themeNames[3] = {"DARK", "LIGHT", "AUTO"};
-  for (int i = 0; i < 3; i++)
-  {
-    themeSub[i] = newRadio(themeNames[i], i == 1); // 默认 LIGHT：第一行不是选中项，看得更清楚
-    addLeaf(themeSub[i]);
-  }
-  g_theme = newAcc("THEME", themeSub, 3);
+  // 默认 LIGHT：第一行不是选中项，看得更清楚
+  g_theme = tact::radioGroup("THEME", themeSub, themeNames, 3, 1);
 
   g_displaySub[0] = g_bright;
   g_displaySub[1] = invert;
@@ -672,6 +669,10 @@ const TactApp TACT_APP = {
 #if TACT_SELFTEST
 // 仅自检固件：提交回调的累计次数（runRadioScript 交叉验证引擎计数器）。
 int tact_demo_changes() { return g_changes; }
+// 仅自检固件：把几个设置项交给脚本，验证写入门面（tact::setIndex/setOn/setNum）。
+Item *tact_demo_theme() { return g_theme; }
+Item *tact_demo_invert() { return g_invert; }
+Item *tact_demo_bright() { return g_bright; }
 // 仅自检固件：临时切换小组件屏数（runWidgetScript 用），正常固件不编译。
 void tact_demo_widgets(int n) { demoWidgets = n; }
 // 仅自检固件：弹一条指定图标的 toast（runToastIconScript 用）。

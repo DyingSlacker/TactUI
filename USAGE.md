@@ -113,6 +113,7 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
 | `acc(n, sub, cnt)` | `K_ACC` | 展开式分组：子项在父行下方原地长出，**子项须紧跟父项放进同一 items 数组**；上限 5 项 |
 | `check(n, on)` | `K_CHECK` | 复选行（9×9 方框 + 中心实心块），切换不弹 toast |
 | `radio(n, on)` | `K_RADIO` | 单选行（9×9 圆环 + 圆心点）。放进 `acc()` 即成单选组：组内互斥、恒有且只有一项选中，父行计数显示“第几项/3”；按已选项不取消、不回调 |
+| `radioGroup(n, sub, labels, cnt, defIdx)` | — | 单选组快捷构造：一次建好 `cnt` 个 `radio()` + 父 `acc()`，并**自动** `leaf()` 各子项；`defIdx` 是默认选中项（越界/负数落到第一项）。`sub` 由调用方提供，子项仍须紧跟父项放进 items 数组 |
 | `dialog(title, body, kind, ok=0, cancel=0)` | `K_DIALOG` | 确认对话框（变体见下） |
 | `leaf(it)` | — | 登记叶子（重置时按默认值复位） |
 
@@ -207,9 +208,12 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
    整组字都在闪雪花、半截字还叠着麻点，比硬切脏得多（参考稿的
    `text(m.n, x+14+on, y+4+on, 1, 1)` 本来就没有这一层）。
 
-**容量**（静态分配，超限有编译期断言 + 运行期保护）：根图标固定 8 个
-（`g_root[8]`，两屏 × 4）、菜单项池 48、叶子 38、开关弹簧 24、通用弹簧 85、
-嵌套 4 层、展开组子项 5。
+**容量**（静态分配）：根图标 `ROOT_COUNT` = 8（两屏 × 4）、菜单项池 56（实 48）、
+叶子 44（实 37）、开关弹簧 32（实 30）、通用弹簧 96（实注册 93，留 3）、嵌套 4 层、
+展开组子项 5。超限**不再静默**：构造器与 `addLeaf()` 溢出时置 `MF_*` 故障位，
+`tact::modelFault()` 非 0 就说明这棵菜单树已经和代码意图不一致了——以前是
+“返回最后一个槽”，表现为两项共用一个值、切一个开关别的一起动。扩菜单前先跑
+`native-check/entry_count.exe` 实测，再回填 `CAP_*` 与四个 `static_assert`。
 
 ## 5. 内容接缝（`TactApp`）
 
@@ -269,6 +273,34 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
 demo 的 `appChanged` 只累加计数：`runRadioScript` 里整段只有两次真实选择，所以
 引擎的 `g_changeCalls` 与应用侧计数都必须正好是 2（多一次 = 有重复回调，少一次 =
 有变化被吞掉）。
+
+### 写回：程序改值走同一个出口
+
+只有“读”是不够的——设置只有一份真相，读写必须对称。用户按键走 `commit()`，
+程序改值走 `tact::setOn / setNum / setOpt / setIndex`，**模型变更是同一份**：
+单选互斥都调 `selectRadio()`、数值都夹到 `0..100`、判重规则一致。因此“程序设”
+和“用户点”的动画、回调次数完全相同（不会出现“程序设的值不动画、用户点的才动”）。
+
+| 需求 | 用法 |
+| --- | --- |
+| 从 NVS 恢复设置 | 逐项 `setXxxQuiet()` 静默写入（不回调），最后 `restoreDone()` 只发一次 `changed(nullptr)` |
+| 响应外部事件改一项 | `setXxx()`；真的变了才返回 1 并回调一次 |
+| 读当前值 | 直接读 `it->on / it->v / it->i`；单选组用 `tact::getIndex(group)`（-1 = 无选中） |
+
+```cpp
+// 冷启动：模型先按出厂值建好（defv 保持出厂值，ERASE 才复位得回去），
+// 再把存的值静默盖上去，末尾统一报一次。
+tact::setNumQuiet(g_bright, nvs.bright);
+tact::setIndexQuiet(g_theme, nvs.theme);
+tact::setOnQuiet(g_invert, nvs.invert);
+tact::restoreDone();   // 一次 changed(nullptr)：应用重读全部设置
+```
+
+**不要**把 NVS 的值当构造参数传给 `num()/sw()`：那样 `defv`（复位值）会一起变成
+存的值，ERASE 会把“上次存的值”当“出厂值”复位回去，复位语义直接坏掉。
+
+返回值语义：`1` = 值真的变了（已回调）；`0` = 类型不符 / 越界 / 值没变。
+`setOn(radio 项, false)` 恒返回 0——单选组不允许空。
 
 **应用骨架**：
 
@@ -394,7 +426,7 @@ for (;;) {
 | 小组件脚本 `runWidgetScript()` | `WSEG` / `WALL` / `WIDGET` | 多屏翻页（临时切 4 屏） |
 | toast 图标脚本 `runToastIconScript()` | `TSEG` / `TALL` / `TOAST` | 四种图标 + 外部通知路径 |
 | 对话框脚本 `runDialogScript()` | `DSEG` / `DALL` / `DIALOG` | 四种对话框变体 |
-| 单选组脚本 `runRadioScript()` | `RSEG` / `RALL` / `RADIO` | DISPLAY → THEME：展开、选中态从 LIGHT 搬到 DARK 再搬回、重复按同一项不回调、BACK 收起；`onsBad` 要求组内选中项数逐帧恒为 1（互斥），`cb` 必须是 `1,2,2`（两次真实变化各回调一次、第三次不回调），`app` 是应用侧计数，必须同为 2 |
+| 单选组脚本 `runRadioScript()` | `RSEG` / `RALL` / `RADIO` / `SET` | DISPLAY → THEME：展开、选中态从 LIGHT 搬到 DARK 再搬回、重复按同一项不回调、BACK 收起；`onsBad` 要求组内选中项数逐帧恒为 1（互斥），`cb` 必须是 `1,2,2`（两次真实变化各回调一次、第三次不回调），`app` 是应用侧计数，必须同为 2；收尾另跑写入门面（`SET`）：`setIndex` 真变化返回 1、重复设同值返回 0、`setOn/setNum` 各回调一次、两个 `Quiet` 不回调、`restoreDone()` 只报一次（`cb` 必须 `2→5→6`），`fault` 必须为 0 |
 | 展开组脚本 `runAccScript()` | `ASEG` / `AALL` / `ACC` | SOUND → ALERTS：展开、逐行长出、复选切换、BACK 收起；`A_COLLAPSE` 段锁住收起动画，`closeFrames` 要求子项行高有中间过程（一帧闪没会判 FAIL）；`A_NOTITLE` 段在展开态按 UP，`parentHits` 必须为 0（光标回不到标题行）；`lag` 必须为 0（子项已长出一成而相机还没动 = 两段式）；`spread` 必须为 0（五根行高逐帧全等，把逐行错开加回来就会涨到几十上百） |
 
 当前基线与比对规则见 [README.md](README.md)“像素等价比对自检”，每次基线变更的

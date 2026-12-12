@@ -92,10 +92,47 @@ Item *acc(const char *n, Item **sub, int cnt);
 Item *check(const char *n, bool on);
 // 单选行：圆环面。放进 acc() 后自动成为单选组（互斥）；单独放时只表示“被选中”。
 Item *radio(const char *n, bool on);
+// 单选组：一次建好 cnt 个 radio + 父项，并自动把子项登记进叶子表（不会忘 leaf）。
+// sub 是调用方提供的 cnt 元素数组；labels 是各项文字；defIdx 是默认选中项（0 起）。
+// 注意：**子项仍要按展开组约定紧跟父项放进 items 数组**——展开组的行模型按
+// 数组相邻定位（父项下标 +1 起），这条约束无法在构造器里代管。
+Item *radioGroup(const char *n, Item **sub, const char **labels, int cnt, int defIdx);
 // 对话框：标题 n、正文 body、变体 kind（TactDlgKind）、按钮标签。
 // ok 为空按 "OK"；cancel 为空时 ASK 默认 "CANCEL"（两键），其它变体为单键。
 Item *dialog(const char *title, const char *body, int kind, const char *ok = 0,
              const char *cancel = 0);
 void leaf(Item *it);
+
+// ---------------------------------------------------------------------------
+// 写入门面：程序改值。
+//
+// 为什么要它：设置只有一份真相（Item 上的 on/v/i），但此前只有“读”的路——
+// changed() 报变化，却没有改值的 API。于是从 NVS 恢复设置只能把存的值当构造
+// 参数传给 num()/sw()，而那同时会把 defv（复位值）一起污染，ERASE 会把
+// “上次存的值”当“出厂值”复位回去。
+//
+// 这些函数与用户按键**走同一条模型变更路径**（单选互斥用 selectRadio()、数值
+// 夹到 0..100），所以动画、回调、判重规则完全一致。返回 true = 值真的变了
+// （已回调）；类型不符 / 越界 / 值没变返回 false。
+//
+// Quiet 变体只改模型、**不回调**，供冷启动批量恢复：逐项静默写入，最后调一次
+// restoreDone()，它发出的是一次“整批变化”（it = nullptr，与 resetAll 同语义），
+// 应用只需实现一条“全量重读”的分支，也不会触发 N 次 NVS 擦写。
+bool setOn(Item *it, bool on);
+bool setNum(Item *it, int v);
+bool setOpt(Item *it, int i);      // K_OPTS 的选项下标
+bool setIndex(Item *group, int i); // 单选组：g 是 acc() 返回的父项
+bool setOnQuiet(Item *it, bool on);
+bool setNumQuiet(Item *it, int v);
+bool setOptQuiet(Item *it, int i);
+bool setIndexQuiet(Item *group, int i);
+void restoreDone();
+
+// 单选组当前选中下标（0 起），-1 = 未选中。等价于引擎内部的 accSel()。
+int getIndex(const Item *group);
+// 模型构造期的容量/一致性故障位，0 = 正常。在 tact_ui_init() 之后读一次：
+// 菜单项池满 / 叶子表满 / 开关弹簧池满 / 展开组超限或混用 / 选项超 3 项
+// 都会置位。非 0 说明这份菜单树已经和代码意图不一致了（构造器会静默兜底）。
+int modelFault();
 
 } // namespace tact

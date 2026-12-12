@@ -236,13 +236,27 @@ extern int SLIDE_Y;
 // ASCII 直接索引，避免每字符线性查表（软浮点/小屏上仍是可观的固定开销）。
 extern const TactGlyph *g_glyphMap[128];
 
-extern Item *g_root[8];
+extern Item *g_root[ROOT_COUNT];
 extern Item *g_leaves[CAP_LEAVES];
 extern int g_nleaves;
 extern Spring g_switchSprings[CAP_SWITCH_SPRINGS];
 extern int g_nswsprings;
 // 模型池计数器：构造器在引擎侧（tact_menu.cpp），应用侧 buildModel 复位它。
 extern int g_nitems;
+
+// 模型构造期的容量/一致性故障位。构造器溢出时不再“静默复用末槽”，而是置位
+// 后照旧返回一个合法指针（不崩、不上屏），由 tact_ui_init 之后的一次读取暴露。
+// 每次 tact_ui_init 在 buildModel 之前清零，所以它描述的是“本次构建”。
+enum ModelFault : uint8_t
+{
+  MF_NONE = 0,
+  MF_ITEMS = 1,    // 菜单项池满：后续项全部共用一个槽，字段互相覆盖
+  MF_LEAVES = 2,   // 叶子表满：该行不进表（开关弹簧不跟随、resetAll 漏掉它）
+  MF_SWSPRING = 4, // 开关弹簧池满：多个项共用最后一根弹簧，切一个全动
+  MF_ACC = 8,      // 展开组子项超上限，或组内 kind 混用（只有同一时刻一种）
+  MF_OPTS = 16     // 选项滚轮超过 3 项（opts 固定 3 槽）
+};
+extern uint8_t g_modelFault;
 
 // 导航层级栈：0 = 图标根。进入一层列表 push，返回时 pop；
 // 父层的 sel/cam 原样保留，回来时光标还停在原来那行。
@@ -472,6 +486,19 @@ const char *accCount(const Item *g);
 Item *newDlg(const char *title, const char *body, int kind, const char *ok, const char *cancel);
 void addLeaf(Item *it);
 void resetAll();
+// 单选互斥：把选中态搬到 it（同组其它 K_RADIO 清零）。只改模型、不回调，
+// 用户按键与 setIndex() 共用这一份，两条路径的动画/回调因此完全一致。
+void selectRadio(Item *it);
+// 单选组不变式：组内恒有且只有一项 on。应用把默认值写成两项 true、或全 false
+// 时在这里兜住（accSel 只报第一个，屏上却会有两个实心圆）。
+void normalizeRadios();
+
+// 写入门面（内核侧）：notify = false 时只改模型不回调，供批量恢复使用。
+// 返回 true 表示值真的变了（notify 时已回调）；类型不符/越界/无变化返回 false。
+bool setOn(Item *it, bool on, bool notify);
+bool setNum(Item *it, int v, bool notify);
+bool setOpt(Item *it, int i, bool notify);
+bool setIndex(Item *g, int i, bool notify);
 // 状态提交点：模型已经改完、屏幕还没重画，全引擎只在这里通知应用。
 // 一次“真正的变化”只调一次（由调用点保证真的变了）；it == 0 表示整批复位
 // （resetAll），应用应当重新读取全部设置。回调里不要改模型/光标/层级。

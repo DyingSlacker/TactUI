@@ -545,3 +545,4 @@ RSEG:R_CLOSE:8FF186A9
 RSEG:R_OUT:2C837DE5
 RALL:C41F596B
 RADIO:OK(open=1,onsBad=0,cb=1,2,2,sel=0,1,app=2)
+SET:OK(w=1,0,1,1,q=1,1,cb=2,5,6,sel=0,fault=0,app=6)
