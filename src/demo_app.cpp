@@ -37,10 +37,10 @@ static int chartY(float v) { return JR(clampf(40.f - (v - 24.6f) * 11.f, 20.f, 6
 // ---------------------------------------------------------------------------
 // 菜单模型：命名项指针与子表是 demo 内容；构造器（mk/newNum/...）由引擎提供。
 // ---------------------------------------------------------------------------
-static Item *g_bright, *g_volume, *g_timer, *g_motion, *g_wireless, *g_invert, *g_autoSleep, *g_calm;
+static Item *g_bright, *g_volume, *g_vibrate, *g_timer, *g_motion, *g_wireless, *g_invert, *g_autoSleep, *g_calm;
 static Item *g_erase; // ERASE 对话框：确认后复位全部设置
 static Item *g_dlgSub[4]; // 对话框变体演示（完成/询问/警告/错误），自检脚本也用它
-static Item *g_displaySub[3], *g_soundSub[8], *g_systemSub[8], *g_timeSub[2];
+static Item *g_displaySub[3], *g_soundSub[9], *g_systemSub[8], *g_timeSub[2];
 
 static void buildModel()
 {
@@ -72,6 +72,10 @@ static void buildModel()
   g_soundSub[2] = newAcc("ALERTS", alertSub, 5);
   for (int i = 0; i < 5; i++)
     g_soundSub[3 + i] = alertSub[i];
+  // 复选组后面跟一行普通开关：子项必须紧贴父项（3..7），这一行接在第 8 格。
+  // 作用有二：一是按 demo 的样子验证“展开把后面的行顶下去”的滚动，
+  // 二是收起后列表尾巴不空，能看清组和普通行的行高是不是同一条基线。
+  g_vibrate = g_soundSub[8] = newSw("VIBRATE", false);
 
   // 主菜单不再直接放开关：WIRELESS 改成子页面，真正的开关放进去。
   static Item *wirelessSub[1];
@@ -109,7 +113,7 @@ static void buildModel()
   g_timeSub[1] = sync;
 
   g_root[0] = newGroup("DISPLAY", g_displaySub, 3);
-  g_root[1] = newGroup("SOUND", g_soundSub, 8);
+  g_root[1] = newGroup("SOUND", g_soundSub, 9);
   g_root[2] = newGroup("WIRELESS", wirelessSub, 1);
   // 四种对话框变体（完成/询问/警告/错误）：正常固件挂在 SYSTEM → DIALOG；
   // 自检固件不进菜单树（冻结树保持 6 项），仅供第五段脚本经 tact_demo_dialog 打开。
@@ -156,6 +160,7 @@ static void buildModel()
   addLeaf(mode);
   addLeaf(g_volume);
   addLeaf(keyTone);
+  addLeaf(g_vibrate);
   addLeaf(g_wireless);
   addLeaf(motion);
   addLeaf(autoSleep);

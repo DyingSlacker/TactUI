@@ -190,7 +190,7 @@ extern Spring dlgTick;
 // toast 填充：基础参数与 toast 位置弹簧一致，只是速度系数 1.3 倍慢；
 // MOTION/CALM 全局变化时它会自动跟着变。
 extern Spring toastMix;
-extern Spring bar, grip, arrow, thumb, thumbShow;
+extern Spring bar, grip, thumb, thumbShow;
 extern Spring pageRows[4];
 extern Spring wheel, dlg;
 extern Spring zoom, rowS[4], pageA;

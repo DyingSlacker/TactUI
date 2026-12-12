@@ -27,7 +27,7 @@ Spring fill(1, MOVE, 1), page(0, SLOW, SOFT), expand(0, .34f, .60f), show(0, SLO
 Spring press(0, FAST, POP), toast(0, .32f, .68f), tick(0, SLOW, 1), nudge(0, FAST, POP);
 Spring dlgTick(0, SLOW, 1);
 Spring toastMix(0, .32f, .9f, 1.3f);
-Spring bar(0, MOVE, BOUNCY), grip(0, MOVE, POP), arrow(0, MOVE, POP), thumb(0, MOVE, BOUNCY), thumbShow(0, MOVE, 1);
+Spring bar(0, MOVE, BOUNCY), grip(0, MOVE, POP), thumb(0, MOVE, BOUNCY), thumbShow(0, MOVE, 1);
 Spring pageRows[4];
 Spring wheel(0, .30f, .62f), dlg(0, .32f, .68f);
 Spring zoom(0, .32f, .9f), rowS[4], pageA(0, .20f, .7f);

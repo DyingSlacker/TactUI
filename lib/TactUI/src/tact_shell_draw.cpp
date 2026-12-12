@@ -130,7 +130,11 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
     const float f = (active ? 1.f - clamp01(e) : 1.f) *
                     (groupRow ? 1.f : lerpf(1.f, .4f, dimS.x));
     place(30, y + 8, y / 16.f);
-    text(m->n, x + 6 + on, y + 4 + on, 1, 1, f);
+    // 展开组的父行整行（文字 + 左侧引导条）比普通行再右移 1px：引导条贴着左边框
+    // 时和文字挤在一起，右移一格后两者仍是 1px 间距（边距不变），右侧计数/箭头的
+    // 位置也不动。
+    const int tx = x + (m->kind == K_ACC ? 7 : 6);
+    text(m->n, tx + on, y + 4 + on, 1, 1, f);
     place(110, y + 8, y / 16.f);
     // OPTS/TIME/NUM 的右侧值都是同一套右对齐绘制，先选字符串再画一次。
     // 每种 kind 仍只调用一次 clockText/intStr，字符串缓冲轮转顺序不变。
@@ -142,7 +146,7 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
     else if (m->kind == K_NUM)
       rv = intStr(m->v);
     if (m->kind == K_GROUP || m->kind == K_INFO)
-      text(">", x + 116 + (active && i == L.sel ? arrow.x * 4.f : 0.f), y + 4, 1, 1, f);
+      text(">", x + 116, y + 4, 1, 1, f);
     if (m->kind == K_ACC)
     {
       // 父行右侧：已勾选计数；展开时换成 5 点 "v" + 左侧引导条，收起时是 ">"。
@@ -161,10 +165,10 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
           len += accRows[q].x * 16.f;
         const int hl = JR(min(len, 48.f));
         if (hl > 0)
-          rect(x + 5, y + 14, 1, hl, 1, f);
+          rect(x + 6, y + 14, 1, hl, 1, f);
       }
       else
-        text(">", x + 116 + (active && i == L.sel ? arrow.x * 4.f : 0.f), y + 4, 1, 1, f);
+        text(">", x + 116, y + 4, 1, 1, f);
     }
     if (rv)
       text(rv, x + 121 - width(rv), y + 4, 1, 1, f);
@@ -627,10 +631,10 @@ static void drawExpandCard(Item *it, float x, float y, float w, float h, int sin
           rect(116.f + chev[q][0], row + 6.f + chev[q][1], 1, 1, 2);
       }
       else
-        text(">", 116.f + arrow.x * 4.f, row + 4.f, 1, 2);
+        text(">", 116.f, row + 4.f, 1, 2);
     }
     else
-      text(">", 116.f + arrow.x * 4.f, row + 4.f, 1, 2);
+      text(">", 116.f, row + 4.f, 1, 2);
     DX = sdx;
     DY = sdy;
   }

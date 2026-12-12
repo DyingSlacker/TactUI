@@ -313,7 +313,6 @@ static void updateFeedback(bool plain)
   press.response = press.t ? .1f : .24f;
   press.damping = press.t ? 1.f : .45f;
   Item *it = cur();
-  arrow.t = (screen == SC_LIST && (it->kind == K_GROUP || it->kind == K_ACC)) ? 1.f : 0.f;
   // 展开组：五根子项高度弹簧用**同一组参数**，整组就是一个等高块，从父行下沿
   // 整片抽出来。参考稿是逐行错开（.32 + j*.04），每行进度不同，同一条揭示线在屏上
   // 变成阶梯，每行留着半截高度不同的字，1bpp 屏上像乱码；同步后揭示边是一条直边。
