@@ -248,6 +248,8 @@ BACK 收起并回到父行。收起用 `.19`
 | 浮窗 | `dlgContent(x, y)` / `loadContent(x, y)` | 对话框（可空：非空接管内容）/ SYNC 加载框内容（x,y 为内容原点） |
 | | `dlgResult(it, choice)` | 对话框确认回调（左键 0 / 右键 1；BACK 取消不调用） |
 | | `syncDone()` | 加载结束提示（通常调 `sayFrom/say`） |
+| 回调 | `changed(it)` / `restored()` | 值真变了 / 冷启动批量恢复收尾（见下节） |
+| | `groupClosed(g, changed)` | 展开组收起**落定**后（约 BACK 后 .2s），`changed` 是引擎比出来的“这一趟改没改” |
 
 设置类钩子直接返回自己菜单项的值即可（demo：`return g_motion->v;`）。
 
@@ -261,7 +263,9 @@ BACK 收起并回到父行。收起用 `.19`
 | --- | --- |
 | 每帧都要用的值（动效速度、对比度、反相、图标开关…） | 读值钩子 `motion()/brightness()/invert()/calm()/autoSleep()/iconOn()`，引擎每帧拉一次 |
 | “发生了变化”这件事（写 NVS、下发外设、上报） | `changed(it)`，一次真正变化一次调用 |
-| 要提示用户 | 在 `changed` 里调 `tact_notify("SAVED", TACT_TOAST_CHECK)`（入队，下一帧 update 展开）。demo 对单选/复选**每次变化**都弹一条：`key:值`，单选再带 `序号/总数`（见 `changeText()`，值取自 `tact::value()`、key 取自 `user`） |
+| 要提示用户（单项开关） | 在 `changed` 里调 `tact_notify("SAVED", TACT_TOAST_CHECK)`（入队，下一帧 update 展开）。按一下就是一个完整动作，即时报最直接 |
+| 要提示用户（单选/复选组） | **不要**在 `changed` 里弹：toast 是模态的（1.2 s 内按键全被吞），连选三项会被打断三次回放；而且“结果”本来是组里最终是什么。改用 `groupClosed(g, changed)`，退出组时汇总报一次。demo 的文案是 `THEME DARK` / `ALERTS 2/5`（见 `groupText()`） |
+| 要提示用户（数值/选项/时间） | 什么都不弹：连续调参会连弹十几条，屏上本来就看得到 |
 
 引擎侧保证：
 
@@ -283,6 +287,39 @@ BACK 收起并回到父行。收起用 `.19`
 demo 的 `appChanged` 只累加计数：`runRadioScript` 里整段只有两次真实选择，所以
 引擎的 `g_changeCalls` 与应用侧计数都必须正好是 2（多一次 = 有重复回调，少一次 =
 有变化被吞掉）。
+
+### 展开组的“离开”信号：`groupClosed`
+
+单选/复选组的结果本质是**这个组最终是什么**，不是每一次搬动。而 toast 是模态的
+（`toastBlocking()` 期间按键全被吞），逐项弹会把连续调参切成一段段：
+
+- 选三项 → 3 × 1.2 s 的“迟到回放”，回放时用户早就不在那一行了；
+- 弹窗期间背景被压暗，刚选中那一行正好看不见。
+
+所以引擎给了第二条路：`groupClosed(g, changed)`，在**整组收回到父行之后**调一次。
+
+| 项 | 说明 |
+| --- | --- |
+| 触发点 | `closeGroup(true)`：BACK 收起展开组（睡眠/换层走 `closeGroup(false)`，不报） |
+| 时机 | 五根行高弹簧归零那一帧（约 BACK 后 .2 s），**不是**按键那一帧——否则 toast 盖住收起动画、立刻变模态把 BACK 的余韵也吞掉 |
+| `changed` | 引擎比出来的：进组时记一份组内 `on` 的位图快照（`accOnBits`），收起时与当前值比较。进去看一眼又出来 = `false`，可以什么都不做 |
+| 快照作废 | 同一趟里再展开别的组、换层、睡眠、`resetAll()` 都会把待汇报标记清掉，不会错发到下一层 |
+
+```cpp
+static void appGroupClosed(const Item *g, bool changed)
+{
+  if (!changed) return;                    // 进去看一眼又出来：不打扰
+  tact_notify(groupText(g), TACT_TOAST_CHECK);  // "THEME DARK" / "ALERTS 2/5"
+}
+```
+
+`groupText()` 的分支：单选组报**选中项的名字**（这才是用户要的结果，`getIndex()` +
+`g->sub[k]->n`），复选组报“已勾/总数”。字库只有 `A-Z 0-9 . : > / ?`，所以组名取
+`user` 且要转大写。
+
+**不建议**把它做成“退出才生效”（暂存值 + 离开时提交）：那会把“模型唯一真相”换回
+双份状态，而且 BACK 在这个 UI 里是“收起组”不是“取消”，语义对不上。这里只是**汇报**，
+值在按下那一刻就已经改了、`changed(it)` 也已经调过了。
 
 ### 写回：程序改值走同一个出口
 
@@ -503,6 +540,7 @@ for (;;) {
 | toast 图标脚本 `runToastIconScript()` | `TSEG` / `TALL` / `TOAST` | 四种图标 + 外部通知路径 |
 | 对话框脚本 `runDialogScript()` | `DSEG` / `DALL` / `DIALOG` | 四种对话框变体 |
 | 单选组脚本 `runRadioScript()` | `RSEG` / `RALL` / `RADIO` / `SET` | DISPLAY → THEME：展开、选中态从 LIGHT 搬到 DARK 再搬回、重复按同一项不回调、BACK 收起；`onsBad` 要求组内选中项数逐帧恒为 1（互斥），`cb` 必须是 `1,2,2`（两次真实变化各回调一次、第三次不回调），`app` 是应用侧计数，必须同为 2；收尾另跑写入门面（`SET`）：`setValue` 按语义值选（真变化返回 1、重复设同值返回 0）、`setOn/setNum` 各回调一次、两个 `Quiet` 不回调、`restoreDone()` **不产生 `changed`**（`cb` 必须 `2→5→5`）且 `restored()` 恰好一次（`r=1`）；`v` 要求组值与子项值相等（`10,10`）且开关/数值同源（`0,55`），`setValue(x, value(x))` 必须全部返回 0（自反），表里没有的值被拒绝，`fault` 必须为 0。最后一段 `FAULT` 验证兜底路径：`put` 放不下时一个不写（`put=1`）、项池溢出不再改最后一个合法项（`items=1,keep=1`）、弹簧池溢出后 `a/b` 仍是两根不同弹簧（`spring=1,two=1`），`fault` 必须是 `69`（=1+4+64）。`msg=1` 校验回调提示文案（`MSG` 行打印在 `FAULT` 之前，只格式化不上屏）：单选子项必须格式化出 `THEME:10 1/3`，普通项必须是 `BRIGHT:55` |
+| 退出组脚本 `runGroupScript()` | `GROUP` | THEME → 展开、选 DARK、BACK；再展开、什么都不选、BACK。`atBack` 必须是 0（按键那一帧**不许**回调，否则 toast 会盖住收起动画）、`n` 必须是 `1,2`（两次退出各报一次）、`ch` 必须是 `1,1`（只有第一次真的改过）、文案必须是 `THEME DARK` 与 `ALERTS 2/5` |
 | toast 宽度脚本 `runToastWidthScript()` | `TOASTW` | 卡片完全收完后弹一条明显更宽的：弹出那一帧的宽度必须**已经等于目标**（`w == tw`）。若宽度从旧值缓动，卡片四边的水平目标会自己从中心往外长，症状是横向先缩到中间再张开；判据直接比较探针的 `o[3]/o[4]`（十分之一像素） |
 | 展开组脚本 `runAccScript()` | `ASEG` / `AALL` / `ACC` | SOUND → ALERTS：展开、逐行长出、复选切换、BACK 收起；`A_COLLAPSE` 段锁住收起动画，`closeFrames` 要求子项行高有中间过程（一帧闪没会判 FAIL）；`A_NOTITLE` 段在展开态按 UP，`parentHits` 必须为 0（光标回不到标题行）；`lag` 必须为 0（子项已长出一成而相机还没动 = 两段式）；`spread` 必须为 0（五根行高逐帧全等，把逐行错开加回来就会涨到几十上百） |
 

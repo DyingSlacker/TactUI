@@ -247,6 +247,8 @@ void resetAll()
   // 复位后单选组可能变成“两项都 on”或“全 off”（默认值配错就会这样），兜一层。
   normalizeRadios();
   // 整批复位只报一次（it = 0）：应用要重读的是“全部设置”，逐项回报没有意义。
+  // 待汇报的收起组也一并作废：这一趟改没改已经被整批变化覆盖，再报一次是噪音。
+  g_accLeaving = 0;
   commit(0);
 }
 
@@ -426,13 +428,44 @@ float nestDx(int row, int mode)
   return mode > 0 ? (1.f - q) * 128.f * (float)nestDir : -q * 128.f * (float)nestDir;
 }
 
+// 展开组开合的唯一入口。直接写 g_accOpen 的三处（BACK、睡眠、换层）都改成调
+// 这两个函数：快照只在进组时记一次，退出时才能回答“这一趟改没改”。
+void openGroup(Item *g)
+{
+  g_accOpen = g;
+  g_accLeaving = 0; // 上一个组还没落定就被换掉：它的汇报作废，别在下一次收起时错发
+  g_accSnap = g ? accOnBits(g) : 0;
+}
+
+void closeGroup(bool report)
+{
+  // 已经收起了，但上一个组可能还在等落定。换层/睡眠/复位都要把它作废：那个组的
+  // 行高弹簧已经被清零，下一帧就会“落定”，误报一条属于上一层的提示。
+  if (!g_accOpen)
+  {
+    g_accLeaving = 0;
+    return;
+  }
+  // 光标落回父行：否则焦点留在已经缩没的子项上，列表滚到看不见的位置。
+  for (int i = 0; i < lvl().count; i++)
+    if (lvl().items[i] == g_accOpen)
+    {
+      lvl().sel = i;
+      break;
+    }
+  g_accLeaving = report ? g_accOpen : 0;
+  g_accOpen = 0;
+  // 收起只清“逻辑展开态”：子项行高由 accRows 的弹簧自己缩回 0，绘制端按行高
+  // 判断可见性，所以整组是缩回去的、不是一帧闪没。子窗滚动目标同帧归零。
+  accScroll.t = 0.f;
+}
+
 bool pushLevel(Item **items, int count)
 {
   if (g_depth + 1 >= LEVEL_MAX)
     return false;
-  g_accOpen = 0;
-  accScroll.reset(0.f); // 换层时必须收起展开组：新层的 items 里没有它的子项
-  camGlide = false;      // 新层的 cam 是全新弹簧，滑行模式不继承
+  closeGroup(false); // 换层必须收起展开组：新层的 items 里没有它的子项
+  camGlide = false;  // 新层的 cam 是全新弹簧，滑行模式不继承
   Level &n = g_levels[++g_depth];
   n.items = items;
   n.count = count;
@@ -443,7 +476,7 @@ bool pushLevel(Item **items, int count)
 
 void popLevel()
 {
-  g_accOpen = 0;
+  closeGroup(false);
   accScroll.reset(0.f);
   camGlide = false;
   if (g_depth > 0)

@@ -79,6 +79,21 @@ struct TactApp
   // 合成一个信号时应用只能二选一：复位不落盘，或每次开机擦一次 flash。
   // 可以不实现（空指针）。
   void (*restored)();
+
+  // 展开组收起**落定**后调用（五根行高弹簧归零那一帧，约在 BACK 后 .2s）：
+  //   g       = 刚收起的组；
+  //   changed = 这一趟组内选择有没有真的变过（进组时的位图快照 vs 现在的值）。
+  //
+  // 为什么需要它：单选/复选的结果本质是“组里最终是什么”，逐项弹提示会把中间
+  // 状态当成结果，还会打断连续调参（弹窗是模态的，按键全被吞 1.2s）。离开时
+  // 报一次，既不丢“用户改过”这件事，也不打扰过程。
+  //
+  // 时机刻意晚于按键：收起动画期间弹提示会盖住动画本身。changed == false
+  // （进去看一眼又出来）时可以什么都不做。
+  // 与 changed 一样：这里只汇报，不要改模型/光标/层级；要提示用户请用
+  // tact_notify()（入队），不要 say()（回调在 update 相位里，直接弹等于重入）。
+  // 可以不实现（空指针）——此时这条路径完全静默，行为与旧版一致。
+  void (*groupClosed)(const tact::Item *g, bool changed);
 };
 
 extern const TactApp TACT_APP;
@@ -87,7 +102,7 @@ extern const TactApp TACT_APP;
 // 中间插一个同类型函数指针不会报错，而是让后面整串静默错位——症状是“某个钩子
 // 被隔壁函数顶掉”，而且只有到那一页才看得见。把字段数钉死，加字段就必须同时
 // 改这张表和断言。
-static_assert(sizeof(TactApp) == 21 * sizeof(void *),
+static_assert(sizeof(TactApp) == 22 * sizeof(void *),
               "TactApp 字段数变了：同步更新 demo_app.cpp 的 TACT_APP 初始化列表与本断言");
 
 } // namespace tacti

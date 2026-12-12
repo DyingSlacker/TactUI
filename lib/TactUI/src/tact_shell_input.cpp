@@ -16,7 +16,7 @@ void sleepNow()
   loading = 0;
   errLook = false; // 错误提示样式随消息走，睡眠时一并清除
   chartFromMenu = false;
-  g_accOpen = 0;
+  closeGroup(false); // 屏幕要黑了，收起动画的落定汇报没有意义（也会被黑屏吃掉）
   accScroll.reset(0.f);
   g_widget = g_widgetFrom = 0;
   widgetFlying = false;
@@ -278,7 +278,7 @@ static void confirm()
         {
           if (lvl().items[i] != it)
             continue;
-          g_accOpen = it;
+          openGroup(it); // 记下组内 on 位图快照：退出时比较“这一趟改没改”
           // 新组从第 0 行开始：只改目标，让 ks 弹簧自己回零，
           // 上一个组刚收起时屏上还有残量，硬 reset 会跳一帧。
           accScroll.t = 0.f;
@@ -395,19 +395,13 @@ static void goBack()
     // 展开组优先收起：光标回到父行，列表本身不退层。
     if (g_accOpen)
     {
-      for (int i = 0; i < lvl().count; i++)
-        if (lvl().items[i] == g_accOpen)
-        {
-          lvl().sel = i;
-          break;
-        }
-      g_accOpen = 0;
-      // 收起只清“逻辑展开态”：子项行高由 accRows 的弹簧自己缩回 0，
-      // 绘制端按行高判断可见性，所以整组是缩回去的，不是一帧闪没。
-      // 相机目标同帧就跟上（updateFocusTarget 只看 g_accOpen），
-      // 于是整屏回滚和子项收缩是同一个动作。
-      // ks 也只改目标，让子窗滚动和行高一起回到零。
-      accScroll.t = 0.f;
+      // 收起只清“逻辑展开态”（光标落回父行、子窗目标归零在 closeGroup 里）：
+      // 子项行高由 accRows 的弹簧自己缩回 0，绘制端按行高判断可见性，所以整组
+      // 是缩回去的、不是一帧闪没。相机目标同帧就跟上（updateFocusTarget 只看
+      // g_accOpen），于是整屏回滚和子项收缩是同一个动作。
+      // report=true：等整组真的收完之后，把“这一趟改没改”汇报给应用
+      // （TACT_APP.groupClosed），别用逐项 toast 打断连续调参。
+      closeGroup(true);
       return;
     }
     if (g_depth > 1)

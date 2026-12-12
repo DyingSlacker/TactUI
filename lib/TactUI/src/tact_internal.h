@@ -218,6 +218,14 @@ extern bool camGlide;
 // 当前展开的组（0 = 没有）。它就是“整组开合”的唯一开关：相机目标、子项高度
 // 目标、光标可达范围都只看它，所以展开与页面下滑同帧开始，收起与页面回滚同理。
 extern Item *g_accOpen;
+// 已收起、等行高弹簧落定后再汇报的组（0 = 没有）。BACK 只把 g_accOpen 清零，
+// 汇报要等整组真的缩回父行之后——收起动画期间弹提示会盖住动画，而且立刻变模态
+// 把 BACK 的余韵也吞掉。见 closeGroup() 与 updateFeedback 的收尾段。
+extern Item *g_accLeaving;
+// 进组那一刻各组内 on 的位图快照（位 i = sub[i]->on）。退出时与当前值比较，
+// 相等就是“进去看一眼又出来”，不打扰用户；不等才汇报。单选组归一后恒一位，
+// 复选组按勾选数，两者共用同一份比较，不需要各写一套。
+extern uint8_t g_accSnap;
 
 extern Slot slots[3];
 // 主页温度大数字（4 倍字）的滚动槽位，与数值面板同款但独立实例。
@@ -389,7 +397,24 @@ inline int accOns(const Item *g)
 // 单选组：子项全是 K_RADIO。父行计数换成“第几项/总数”，OK 互斥。
 inline bool accRadio(const Item *g)
 {
+  // 只嗅首项就够了：全是 K_RADIO 的组怎么挪还是单选组，真正危险的是 check 与
+  // radio 混用，那个由 newAcc() 检测并记 MF_ACCMIX。CAP_ACC_KIDS = 5 < 8，
+  // 所以下面的位图快照用 uint8_t 装得下。
   return g && g->subCount > 0 && g->sub && g->sub[0] && g->sub[0]->kind == K_RADIO;
+}
+// 组内 on 的位图（位 i = sub[i]->on）。用于“退出时这一趟改没改”的比较：
+// 单选组归一后恒有一位、复选组按勾选数，一份代码两种组都适用。
+// 位图是 uint8_t，所以组内子项上限必须 <= 8；超了会漏位、比较恒等（“改过”判不出来）。
+static_assert(CAP_ACC_KIDS <= 8, "accOnBits 的位图是一个 uint8_t，组内子项上限不能超过 8");
+inline uint8_t accOnBits(const Item *g)
+{
+  uint8_t b = 0;
+  if (!g || !g->sub)
+    return 0;
+  for (int i = 0; i < g->subCount && i < CAP_ACC_KIDS; i++)
+    if (g->sub[i]->on)
+      b |= (uint8_t)(1u << i);
+  return b;
 }
 // 组内当前选中的子项下标（没有则为 -1）。单选组最多一个 on，故取第一个。
 inline int accSel(const Item *g)
@@ -529,6 +554,14 @@ void startNest(int dir, int other);
 float nestDx(int row, int mode);
 bool pushLevel(Item **items, int count);
 void popLevel();
+
+// 展开组开合的唯一入口（代替直接写 g_accOpen）：
+//   openGroup(g)     进组，顺手记下 g_accSnap 快照；
+//   closeGroup(rep)  收起并把光标落回父行。rep=true 时留下待汇报标记，等行高
+//                    弹簧归零那一帧比较快照、调 TACT_APP.groupClosed；
+//                    rep=false 用于睡眠/换层（屏幕要黑或换内容，汇报没有意义）。
+void openGroup(Item *g);
+void closeGroup(bool report);
 
 // 动态字符串轮转缓冲：唯一 Id 做模板参数，实例化后是互相独立的缓冲组。
 // 引擎侧实例化 MSG2/INTSTR/PAD2/CHARSTR/CLOCKTEXT，应用侧 temp() 实例化 TEMP，

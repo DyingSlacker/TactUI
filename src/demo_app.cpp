@@ -41,12 +41,15 @@ static Item *g_bright, *g_volume, *g_vibrate, *g_timer, *g_motion, *g_wireless, 
 static Item *g_erase; // ERASE 对话框：确认后复位全部设置
 static Item *g_dlgSub[4]; // 对话框变体演示（完成/询问/警告/错误），自检脚本也用它
 static Item *g_displaySub[7], *g_soundSub[9], *g_systemSub[8], *g_timeSub[2];
-static Item *g_theme; // 单选组（THEME → DARK/LIGHT/AUTO）
+static Item *g_theme;  // 单选组（THEME → DARK/LIGHT/AUTO）
+static Item *g_alerts; // 复选组（ALERTS → 5 个勾选项），自检校验复选组文案
 #if TACT_SELFTEST
 // 设置提交回调的累计次数：appInit 清零，与引擎的 g_changeCalls 同步归零。
 // 只服务自检，正式固件里不需要这个计数器（从前它无条件 +1，白占热路径）。
 static int g_changes = 0;
 static int g_restores = 0; // restored() 被调了几次：批量恢复只应报一次
+static int g_groups = 0;      // groupClosed() 被调了几次
+static int g_groupChanges = 0; // 其中“这一趟真的改过”的次数
 #endif
 
 static void buildModel()
@@ -87,7 +90,7 @@ static void buildModel()
     alertSub[i] = newCheck(alertNames[i], alertDef[i]);
     addLeaf(alertSub[i]); // 进叶子表：a/b 弹簧才会跟随 on 变化
   }
-  Item *alerts = newAcc("ALERTS", alertSub, 5);
+  Item *alerts = g_alerts = newAcc("ALERTS", alertSub, 5);
   // 复选组后面跟一行普通开关：一是按 demo 的样子验证“展开把后面的行顶下去”
   // 的滚动，二是收起后列表尾巴不空，能看清组和普通行的行高是不是同一条基线。
   g_vibrate = newSw("VIBRATE", false);
@@ -212,6 +215,7 @@ static void appInit()
 #if TACT_SELFTEST
   g_changes = 0; // 冷启动：回调计数与引擎的 g_changeCalls 一起归零
   g_restores = 0;
+  g_groups = g_groupChanges = 0;
 #endif
   for (int i = 0; i < 57; i++)
     samples[i] = sample(i + 4);
@@ -291,8 +295,13 @@ static const char *changeText(const Item *it)
 // 选项，以及 resetAll 的整批复位 it = nullptr）。真机上这里做副作用——写 NVS、
 // 下发外设、上报状态；要提示用户请用 tact_notify()（入队），不要在这里 say()：
 // 回调发生在输入阶段，直接弹浮窗等于重入。
-// 本 demo 除了自检计数，还给单选/复选弹一条 toast，把回调拿到的“是谁、值多少”
-// 直接打在屏上（文案见 changeText）。
+//
+// 提示策略分两类，别看都是“值变了”：
+//   · 单项开关（K_SWITCH）：按一下就是一个完整动作，当场弹 toast 最直接；
+//   · 组内选择（K_CHECK / K_RADIO）：结果本质是“这个组最终是什么”，逐项弹等于
+//     把中间状态当结果，还会打断连续调参（toast 是模态的，1.2s 内按键全被吞）。
+//     所以这两类不在这里弹，交给 appGroupClosed()——退出组时汇总报一次。
+//   · 数值/选项/时间：连续调参会连弹十几条，什么也不弹（屏上本来就看得到）。
 static void appChanged(const Item *it)
 {
 #if TACT_SELFTEST
@@ -301,12 +310,60 @@ static void appChanged(const Item *it)
   // 真机上这一段就够——所有控件同一张脸，不用按 kind 分支：
   //   if (!it) { markAllDirty(); return; }     // 整批复位：改动要写回存储
   //   saveSetting(it->user, tact::value(it));  // user 是构造时挂的稳定 key
-  if (!it || (it->kind != tact::K_RADIO && it->kind != tact::K_CHECK))
+  if (!it || it->kind != tact::K_SWITCH)
     return;
   // 自检固件不弹：toast 会盖住后面若干帧，冻结哈希就不再是纯绘制结果了。
   // 文案本身由 FAULT 段前的 MSG 单独校验（只格式化、不产生像素）。
 #if !TACT_SELFTEST
   tact_notify(changeText(it), it->on ? TACT_TOAST_CHECK : TACT_TOAST_NONE);
+#endif
+}
+
+// 展开组文案：单选组报“组名 选中项名字”（这就是用户要的结果），复选组报
+// “组名 已勾/总数”。组名取 user（没挂就退回显示名），同 changeText 转大写——
+// 字库只有 A-Z 0-9 和 . : > / ?，小写和 '=' 都会静默丢字形。
+static const char *groupText(const Item *g)
+{
+  static char buf[24];
+  const char *src = (const char *)g->user;
+  if (!src)
+    src = g->n;
+  char key[10];
+  int i = 0;
+  for (; src[i] && i < 9; i++)
+    key[i] = (src[i] >= 'a' && src[i] <= 'z') ? (char)(src[i] - 'a' + 'A') : src[i];
+  key[i] = 0;
+  if (g->subCount > 0 && g->sub[0]->kind == tact::K_RADIO)
+  {
+    const int k = tact::getIndex(g);
+    const char *lbl = (k >= 0 && k < g->subCount) ? g->sub[k]->n : "NONE";
+    snprintf(buf, sizeof buf, "%s %s", key, lbl);
+  }
+  else
+  {
+    int n = 0;
+    for (int j = 0; j < g->subCount; j++)
+      if (g->sub[j]->on)
+        n++;
+    snprintf(buf, sizeof buf, "%s %d/%d", key, n, g->subCount);
+  }
+  return buf;
+}
+
+// 展开组收起落定（引擎的 groupClosed 钩子，在行高弹簧归零那一帧调）。
+// changed 是引擎比出来的“这一趟改没改”：进去看一眼又出来时为 false，什么都不做。
+// 这里只入队、不修改任何模型 —— 此刻收起动画刚结束，位图上还是上一帧。
+static void appGroupClosed(const Item *g, bool changed)
+{
+#if TACT_SELFTEST
+  g_groups++;
+  if (changed)
+    g_groupChanges++;
+#endif
+#if !TACT_SELFTEST
+  if (!g || !changed) // 先判空再判 changed：groupText 会解引用 g
+    return;
+  tact_notify(groupText(g), TACT_TOAST_CHECK);
 #endif
 }
 
@@ -728,6 +785,7 @@ const TactApp TACT_APP = {
     appDlgResult,
     appChanged,
     appRestored,
+    appGroupClosed,
 };
 
 #if TACT_SELFTEST
@@ -735,6 +793,13 @@ const TactApp TACT_APP = {
 int tact_demo_changes() { return g_changes; }
 // 仅自检固件：restored() 的次数（SET 段验证批量恢复只报一次、且不回写）。
 int tact_demo_restores() { return g_restores; }
+// 仅自检固件：groupClosed() 的调用次数与其中 changed=true 的次数。
+int tact_demo_groups() { return g_groups; }
+int tact_demo_group_changes() { return g_groupChanges; }
+// 仅自检固件：组关闭文案（GROUP 段校验，只格式化不上屏）。
+const char *tact_demo_group_text(const Item *g) { return groupText(g); }
+// 仅自检固件：复选组的同一份文案（单选报“组名 选中项”，复选报“组名 勾/总”）。
+const char *tact_demo_alerts_text() { return groupText(g_alerts); }
 // 仅自检固件：把几个设置项交给脚本，验证写入门面（tact::setIndex/setOn/setNum）。
 Item *tact_demo_theme() { return g_theme; }
 Item *tact_demo_invert() { return g_invert; }

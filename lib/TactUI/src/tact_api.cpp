@@ -62,6 +62,8 @@ void tact_ui_init()
   // 恰好一项选中 → 本次调用不改任何字段，冻结哈希不受影响。
   normalizeRadios();
   g_accOpen = 0;
+  g_accLeaving = 0;
+  g_accSnap = 0;
   accScroll.reset(0.f);
   camGlide = false;
   g_depth = 0;

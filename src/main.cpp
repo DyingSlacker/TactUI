@@ -42,6 +42,10 @@ tact::Item *tact_demo_theme();
 tact::Item *tact_demo_invert();
 tact::Item *tact_demo_bright();
 const char *tact_demo_change_text(const tact::Item *it);
+int tact_demo_groups();
+int tact_demo_group_changes();
+const char *tact_demo_group_text(const tact::Item *g);
+const char *tact_demo_alerts_text();
 }
 namespace {
 struct SelftestEv { int f; TactKey k; bool down; };
@@ -745,6 +749,68 @@ static void runToastWidthScript()
   Serial.printf("TOASTW:%s(w=%d,tw=%d)\r\n", (popped && snapped) ? "OK" : "FAIL", st[3], st[4]);
 }
 
+// 退出组时汇报：单选/复选的结果本质是“这个组最终是什么”，逐项弹提示等于把中间
+// 状态当成结果，而且 toast 是模态的（1.2s 内按键全被吞），连续调参会被打断。
+// 这一段验证三件事：
+//   1) 收起那一刻**不许**回调 —— 要等整组缩回父行（行高弹簧落定）；
+//   2) 改过 → changed=1，文案是“组名 选中项名字”（用户要的结果本身）；
+//   3) 进去看一眼、什么都不选就退出 → changed=0，不打扰用户。
+static void runGroupScript()
+{
+  tact_ui_init();
+  s_nev = 0;
+  int t = 20;
+  auto tap = [&](TactKey k) { evPush(t, k, true); evPush(t + 2, k, false); t += 14; };
+  auto wait = [&](int n) { t += n; };
+
+  wait(30);                 // BOOT -> HOME
+  tap(TACT_OK); wait(50);   // HOME -> ICONS
+  tap(TACT_OK); wait(60);   // -> DISPLAY 列表（BRIGHTNESS/INVERT/MODE/THEME）
+  for (int i = 0; i < 3; i++) { tap(TACT_DOWN); wait(8); } // -> THEME
+  tap(TACT_OK); wait(40);   // 展开，光标落到第一项 DARK（默认选中的是 LIGHT）
+  tap(TACT_OK); wait(20);   // 选 DARK：LIGHT -> DARK，这是一次真实变化
+  const int fBack = t;
+  tap(TACT_BACK);           // 收起：只清逻辑态，汇报要等落定
+  wait(50);
+  const int fAfter1 = t;    // 落定应已发生：groups=1、changed=1
+  tap(TACT_OK); wait(40);   // 再展开（选区仍是 DARK）
+  tap(TACT_BACK);           // 什么都不选就退出
+  wait(50);
+  const int fAfter2 = t;    // groups=2，但 changed 仍是 1
+
+  const float dt = 1.0f / 60.0f;
+  int ei = 0;
+  int atBack = -1, atAfter1 = -1, ch1 = -1, atAfter2 = -1;
+  const int frames = t + 20;
+  for (int f = 0; f < frames; f++)
+  {
+    while (ei < s_nev && s_ev[ei].f == f)
+    {
+      if (s_ev[ei].down) tact_key_down(s_ev[ei].k);
+      else tact_key_up(s_ev[ei].k);
+      ei++;
+    }
+    tact_update(dt);
+    tact_draw();
+    if (f == fBack) atBack = tacti::tact_demo_groups();
+    if (f == fAfter1) { atAfter1 = tacti::tact_demo_groups(); ch1 = tacti::tact_demo_group_changes(); }
+    if (f == fAfter2) atAfter2 = tacti::tact_demo_groups();
+  }
+  const int ch2 = tacti::tact_demo_group_changes();
+  // 两种组走同一份比较（accOnBits），但文案分支不同：单选报“组名 选中项名字”，
+  // 复选报“组名 已勾/总数”。两个都要压。
+  char gt[24], at[24];
+  const char *gp = tacti::tact_demo_group_text(tacti::tact_demo_theme());
+  snprintf(gt, sizeof gt, "%s", gp ? gp : "");
+  const char *ap = tacti::tact_demo_alerts_text();
+  snprintf(at, sizeof at, "%s", ap ? ap : "");
+  const bool textOk = strstr(gt, "THEME DARK") != 0 && strstr(at, "ALERTS 2/5") != 0;
+  // atBack 必须是 0：按键那一帧就报的话，toast 会盖住收起动画。
+  const bool ok = atBack == 0 && atAfter1 == 1 && ch1 == 1 && atAfter2 == 2 && ch2 == 1 && textOk;
+  Serial.printf("GROUP:%s(atBack=%d,n=%d,%d,ch=%d,%d,txt=%s|%s)\r\n", ok ? "OK" : "FAIL", atBack,
+                atAfter1, atAfter2, ch1, ch2, gt, at);
+}
+
 static void runSelftest()
 {
   int t = 40;
@@ -850,6 +916,7 @@ static void runSelftest()
   runRadioScript();
   runFaultScript();
   runToastWidthScript();
+  runGroupScript();
   for (;;) vTaskDelay(1);
 }
 } // namespace

@@ -327,6 +327,27 @@ static void updateFeedback(bool plain)
     accRows[k].damping = on ? .76f : 1.f;
   }
   dimS.t = g ? 1.f : 0.f;
+  // 收起落定：BACK 只是把 g_accOpen 清零，整组还要缩 .2s 左右才回到父行。等五根
+  // 行高弹簧真的停下，才有资格回答“这一趟改没改”并汇报——在按键那一帧报，
+  // toast 会盖住收起动画、立刻变模态把 BACK 的余韵吞掉。
+  // 判据同时看 x 与 v：弹簧过零附近 x 已经很小但 v 还在，那一帧画面仍在动。
+  if (g_accLeaving && !g)
+  {
+    bool settled = true;
+    for (int k = 0; k < CAP_ACC_KIDS; k++)
+      if (accRows[k].x > .02f || accRows[k].v > .02f)
+      {
+        settled = false;
+        break;
+      }
+    if (settled)
+    {
+      Item *gone = g_accLeaving;
+      g_accLeaving = 0; // 先清再回调：回调里再展开别的组也不会被这一次覆盖
+      if (TACT_APP.groupClosed)
+        TACT_APP.groupClosed(gone, accOnBits(gone) != g_accSnap);
+    }
+  }
   // 子窗滚动：光标越出 3 行窗口就跟着走，与参考稿的 ks 弹簧同步。
   if (g && it->kidOf)
   {
