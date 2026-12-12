@@ -130,11 +130,7 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
     const float f = (active ? 1.f - clamp01(e) : 1.f) *
                     (groupRow ? 1.f : lerpf(1.f, .4f, dimS.x));
     place(30, y + 8, y / 16.f);
-    // 展开组的父行整行（文字 + 左侧引导条）比普通行再右移 1px：引导条贴着左边框
-    // 时和文字挤在一起，右移一格后两者仍是 1px 间距（边距不变），右侧计数/箭头的
-    // 位置也不动。
-    const int tx = x + (m->kind == K_ACC ? 7 : 6);
-    text(m->n, tx + on, y + 4 + on, 1, 1, f);
+    text(m->n, x + 6 + on, y + 4 + on, 1, 1, f);
     place(110, y + 8, y / 16.f);
     // OPTS/TIME/NUM 的右侧值都是同一套右对齐绘制，先选字符串再画一次。
     // 每种 kind 仍只调用一次 clockText/intStr，字符串缓冲轮转顺序不变。
@@ -159,7 +155,9 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
         static const int8_t chev[5][2] = {{0, 0}, {1, 1}, {2, 2}, {3, 1}, {4, 0}};
         for (int q = 0; q < 5; q++)
           rect(x + 116 + chev[q][0], y + 6 + chev[q][1], 1, 1, 1, f);
-        // 引导条长度由子项行高累计：它天然跟着展开长出来、跟着收起缩回去。
+        // 引导条落在父行文字的第一列（x+6，与 text 的起点同一列）：它竖着长在
+        // 标题文字下方，和字形左缘对齐；再往左一格就会“吊”在字外面（相对标题差 1px）。
+        // 长度由子项行高累计，天然跟着展开长出来、跟着收起缩回去。
         float len = 0.f;
         for (int q = 0; q < m->subCount; q++)
           len += accRows[q].x * 16.f;
