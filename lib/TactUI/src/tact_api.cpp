@@ -46,13 +46,16 @@ void tact_ui_init()
   segX.reset(18.f);
   Spring *zeroSprings[] = {&page, &expand, &show, &press, &toast, &toastMix, &tick, &dlgTick, &nudge,
                            &bar, &grip, &arrow, &thumb, &thumbShow, &wheel, &dlg, &zoom,
-                           &pageA, &ld, &menu, &chartPos, &widgetPos, &shake, &hop, &timeDigit};
+                           &pageA, &ld, &menu, &chartPos, &widgetPos, &shake, &hop, &timeDigit, &dimS};
   for (int i = 0; i < (int)(sizeof(zeroSprings) / sizeof(zeroSprings[0])); i++)
     zeroSprings[i]->reset(0.f);
+  for (int i = 0; i < CAP_ACC_KIDS; i++)
+    accRows[i].reset(0.f);
   for (int d = 1; d < LEVEL_MAX; d++)
     g_levels[d].cam.reset(0.f);
 
   TACT_APP.buildModel();
+  g_accOpen = 0;
   g_depth = 0;
   lvl().items = g_root;
   lvl().count = 8;
@@ -73,10 +76,12 @@ void tact_ui_init()
     addSpring(focusEdges[i]);
   Spring *mainSprings[] = {&fill, &page, &expand, &show, &press, &toast, &toastMix, &tick, &dlgTick, &nudge,
                            &bar, &grip, &arrow, &thumb, &thumbShow, &wheel, &dlg, &zoom,
-                           &pageA, &ld, &menu, &chartPos, &widgetPos, &shake, &segX, &hop, &timeDigit,
+                           &pageA, &ld, &menu, &chartPos, &widgetPos, &shake, &segX, &hop, &timeDigit, &dimS,
                            &g_levels[0].cam, &g_levels[1].cam, &g_levels[2].cam, &g_levels[3].cam};
   for (int i = 0; i < (int)(sizeof(mainSprings) / sizeof(mainSprings[0])); i++)
     addSpring(mainSprings[i]);
+  for (int i = 0; i < CAP_ACC_KIDS; i++)
+    addSpring(&accRows[i]);
   for (int r = 0; r < 4; r++)
   {
     addSpring(&pageRows[r]);
@@ -250,5 +255,16 @@ void tact_selftest_dialog(int *o)
   o[0] = (int)(clamp01(dlgTick.x) * 1000.f);
   o[1] = screen == SC_DIALOG ? 1 : 0;
   o[2] = o[1] ? (int)cur()->dlgKind : -1;
+}
+
+// 展开组探针：组是否展开、第一个子项的高度进度（0..1000）、光标是否落在子项/
+// 复选行上、组内已勾选数量。只做路径证据，不参与像素哈希。
+void tact_selftest_acc(int *o)
+{
+  o[0] = g_accOpen ? 1 : 0;
+  o[1] = (int)(clamp01(accRows[0].x) * 1000.f);
+  o[2] = (screen == SC_LIST && cur()->kidOf) ? 1 : 0;
+  o[3] = (screen == SC_LIST && cur()->kind == K_CHECK) ? 1 : 0;
+  o[4] = g_accOpen ? accOns(g_accOpen) : -1;
 }
 #endif

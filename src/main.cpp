@@ -26,6 +26,7 @@ void tact_selftest_state(int *o);
 void tact_selftest_widget(int *o);
 void tact_selftest_toast(int *o);
 void tact_selftest_dialog(int *o);
+void tact_selftest_acc(int *o);
 namespace tacti { void tact_demo_widgets(int n); void tact_demo_toast(int icon); void tact_demo_dialog(int kind); } // 定义在 src/demo_app.cpp，仅自检固件提供
 namespace {
 struct SelftestEv { int f; TactKey k; bool down; };
@@ -381,6 +382,96 @@ static void runDialogScript()
   Serial.printf("DIALOG:%s(kinds=0x%X,strokeFrames=%d)\r\n", ok ? "OK" : "FAIL", seen, strokeFrames);
 }
 
+// 展开组脚本：第六段独立脚本（ASEG/AALL），覆盖 SOUND → ALERTS 的复选组：
+// 展开时子项逐行从父行下方长出、组外行压暗、光标落进第一个子项、复选安静切换、
+// BACK 收起回父行。冻结 ALL/TAIL 与 F/W/T/D 段都不受影响。
+static void runAccScript()
+{
+  tact_ui_init();
+  s_nev = 0;
+  s_nseg = 0;
+  int t = 20;
+  auto tap = [&](TactKey k) { evPush(t, k, true); evPush(t + 2, k, false); t += 14; };
+  auto wait = [&](int n) { t += n; };
+  auto seg = [&](const char *name) { if (s_nseg < 24) s_seg[s_nseg++] = {t, name}; };
+
+  wait(30);                 // BOOT -> HOME
+  seg("A_HOME");
+  tap(TACT_OK); wait(50);   // HOME -> ICONS（pick=0 DISPLAY）
+  tap(TACT_DOWN); wait(10); // pick=1 SOUND
+  tap(TACT_OK); wait(60);   // 缩放进入 SOUND 列表（3 行可见：VOLUME/KEY TONE/ALERTS）
+  seg("A_LIST");
+  tap(TACT_DOWN); wait(8);
+  tap(TACT_DOWN); wait(12); // -> ALERTS
+  seg("A_PARENT");
+  tap(TACT_OK); wait(6);    // 展开，光标落到 TEMP
+  seg("A_OPEN");
+  wait(40);                 // 5 根高度弹簧（.32 + j*.04）逐行落位
+  tap(TACT_DOWN); wait(8);
+  tap(TACT_DOWN); wait(10); // TEMP -> BATTERY -> WIFI（默认勾选）
+  seg("A_KID");
+  tap(TACT_OK); wait(30);   // 复选切换：不弹 toast，计数 2/5 -> 1/5
+  seg("A_TOGGLE");
+  tap(TACT_BACK); wait(40); // 收起：光标回父行、子项行高归零
+  seg("A_CLOSE");
+  tap(TACT_BACK); wait(40); // 退出列表
+  seg("A_OUT");
+  wait(20);
+
+  static uint8_t pbuf[1024];
+  uint32_t aall = 2166136261u, segH = 2166136261u;
+  const float dt = 1.0f / 60.0f;
+  int ei = 0, si = 0;
+  int openSeen = 0, kidFrames = 0, maxProg = 0, onsAtOpen = -1, onsAfter = -1;
+  const char *segName = "A_BOOT";
+  const int frames = t + 40;
+  for (int f = 0; f < frames; f++)
+  {
+    while (si < s_nseg && s_seg[si].f <= f)
+    {
+      Serial.printf("ASEG:%s:%08X\r\n", segName, (unsigned int)segH);
+      segName = s_seg[si].name;
+      segH = 2166136261u;
+      si++;
+    }
+    while (ei < s_nev && s_ev[ei].f == f)
+    {
+      if (s_ev[ei].down) tact_key_down(s_ev[ei].k);
+      else tact_key_up(s_ev[ei].k);
+      ei++;
+    }
+    tact_update(dt);
+    tact_draw();
+    {
+      int st[5];
+      tact_selftest_acc(st);
+      if (st[0])
+      {
+        openSeen = 1;
+        if (onsAtOpen < 0)
+          onsAtOpen = st[4];
+        onsAfter = st[4];
+      }
+      if (st[2])
+        kidFrames++;
+      if (st[1] > maxProg)
+        maxProg = st[1];
+    }
+    int contrast = -1;
+    tact_present(pbuf, &contrast);
+    uint32_t h = fnv1a(pbuf, sizeof(pbuf), 2166136261u);
+    h = fnv1a((const uint8_t *)&contrast, sizeof(contrast), h);
+    segH = fnv1a((const uint8_t *)&h, 4, segH);
+    aall = fnv1a((const uint8_t *)&h, 4, aall);
+  }
+  Serial.printf("ASEG:%s:%08X\r\n", segName, (unsigned int)segH);
+  Serial.printf("AALL:%08X\r\n", (unsigned int)aall);
+  // 路径证据：组真的展开过、子项长到满行、光标进过子项、切换把 2/5 变成 1/5。
+  const bool ok = openSeen && maxProg > 900 && kidFrames > 20 && onsAtOpen == 2 && onsAfter == 1;
+  Serial.printf("ACC:%s(open=%d,maxProg=%d,kidFrames=%d,ons=%d->%d)\r\n",
+                ok ? "OK" : "FAIL", openSeen, maxProg, kidFrames, onsAtOpen, onsAfter);
+}
+
 static void runSelftest()
 {
   int t = 40;
@@ -482,6 +573,7 @@ static void runSelftest()
   runWidgetScript();
   runToastIconScript();
   runDialogScript();
+  runAccScript();
   for (;;) vTaskDelay(1);
 }
 } // namespace

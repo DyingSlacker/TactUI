@@ -110,6 +110,8 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
 | `opts(n, options, cnt)` | `K_OPTS` | 选项滚轮，**最多 3 项**（越界自动夹住） |
 | `time(n, h, m)` | `K_TIME` | 时/分两段调整 |
 | `group(n, sub, cnt)` | `K_GROUP` | 进入子列表（嵌套最多 4 层） |
+| `acc(n, sub, cnt)` | `K_ACC` | 展开式分组：子项在父行下方原地长出，**子项须紧跟父项放进同一 items 数组**；上限 5 项 |
+| `check(n, on)` | `K_CHECK` | 复选行（9×9 方框 + 中心实心块），切换不弹 toast |
 | `dialog(title, body, kind, ok=0, cancel=0)` | `K_DIALOG` | 确认对话框（变体见下） |
 | `leaf(it)` | — | 登记叶子（重置时按默认值复位） |
 
@@ -134,12 +136,20 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
 
 `Item` 常用字段：`n` 名称、`info` 提示文案/对话框正文、`icon` 通知图标
 （`TactToastIcon`，仅 `K_INFO` 生效，见 §7）、`v` 数值、`on` 开关态、
-`sub/subCount` 子表、`dlgKind` 对话框变体、`btnOk/btnCancel` 按钮标签。
+`sub/subCount` 子表、`dlgKind` 对话框变体、`btnOk/btnCancel` 按钮标签、
+`kidOf/kidIdx` 展开组子项回指（`acc()` 自动回填，普通行为 0）。
 `resetAll`（长按 RESET / ERASE 对话框）按 `defv/deftime/defi` 复位。
 
+**展开组**（`acc` + `check`）：父行原地展开，不换层。子项必须**紧随父项**放在
+同一个 items 数组里（如 `{VOLUME, KEY TONE, ALERTS, TEMP, BATTERY, ...}`，`count` 计入全部行），
+`acc()` 会回填 `kidOf/kidIdx`。展开时子项按高度弹簧（`.32 + j*.04`、阻尼 `.76`）
+逐行从父行下沿长出，组外行压暗到 40% 密度；父行右侧从 `>` 变成 `v` 并显示 `n/5`，
+左侧画引导条；光标直接落到第一个子项，BACK 收起并回到父行。收起用 `.17` 临界阻尼，
+子项行高在光标落回父行前归零。同一时刻只展开一个组（`g_accOpen`）。
+
 **容量**（静态分配，超限有编译期断言 + 运行期保护）：根图标固定 8 个
-（`g_root[8]`，两屏 × 4）、菜单项池 40、叶子 30、开关弹簧 16、通用弹簧 72、
-嵌套 4 层。
+（`g_root[8]`，两屏 × 4）、菜单项池 48、叶子 38、开关弹簧 24、通用弹簧 84、
+嵌套 4 层、展开组子项 5。
 
 ## 5. 内容接缝（`TactApp`）
 
@@ -281,7 +291,7 @@ for (;;) {
 ## 9. 确定性与自检
 
 内核不读墙上时钟、全静态分配，同一按键脚本 + 固定 dt 在任何平台上逐帧像素一致。
-`-DTACT_SELFTEST=1`（`env:selftest`）编译**五段互相独立**的脚本化自检，逐帧对
+`-DTACT_SELFTEST=1`（`env:selftest`）编译**六段互相独立**的脚本化自检，逐帧对
 送屏缓冲做 FNV-1a 哈希送串口：
 
 | 脚本 | 输出 | 覆盖 |
@@ -291,6 +301,7 @@ for (;;) {
 | 小组件脚本 `runWidgetScript()` | `WSEG` / `WALL` / `WIDGET` | 多屏翻页（临时切 4 屏） |
 | toast 图标脚本 `runToastIconScript()` | `TSEG` / `TALL` / `TOAST` | 四种图标 + 外部通知路径 |
 | 对话框脚本 `runDialogScript()` | `DSEG` / `DALL` / `DIALOG` | 四种对话框变体 |
+| 展开组脚本 `runAccScript()` | `ASEG` / `AALL` / `ACC` | SOUND → ALERTS：展开、逐行长出、复选切换、BACK 收起 |
 
 当前基线与比对规则见 [README.md](README.md)“像素等价比对自检”，每次基线变更的
 明细见 [CHANGELOG.md](CHANGELOG.md)。加新功能时另写一段独立脚本验收，不要改冻结

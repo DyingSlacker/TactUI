@@ -39,7 +39,13 @@ enum Kind : uint8_t
   K_SYNC,
   K_INFO,
   K_OFF,
-  K_CHART
+  K_CHART,
+  // 展开式分组：子项在本层父行正下方原地长出（不进入下一层），
+  // 父行右侧显示已勾选计数，展开后光标直接落在第一个子项上。
+  K_ACC,
+  // 复选行：K_SWITCH 的方形面（9×9 方框 + 中心实心块），切换时不弹 toast。
+  // 通常作为 K_ACC 的子项存在（kidOf 非空），也可以单独放进普通列表。
+  K_CHECK
 };
 
 // 菜单项。字段含义与内核完全相同；a/b 是引擎内部弹簧指针，应用侧不必读写。
@@ -62,6 +68,10 @@ struct Item
   int deftime[2] = {0, 0}; // K_TIME 的默认时分，resetAll 据此复位
   Item **sub = 0;
   int subCount = 0;
+  // 展开组的子项：kidOf 指回父项（非空即“本行属于某个 K_ACC”），kidIdx 是它在组内的序号，
+  // 用于选高度弹簧与引导条长度。普通行两者都为 0。
+  Item *kidOf = 0;
+  uint8_t kidIdx = 0;
 };
 
 // 模型构造器（薄封装，转发内核实现）。从静态池分配，需在 buildModel 内调用。
@@ -71,6 +81,11 @@ Item *sw(const char *n, bool on);
 Item *opts(const char *n, const char **options, int cnt);
 Item *time(const char *n, int h, int m);
 Item *group(const char *n, Item **sub, int cnt);
+// 展开式分组：sub 是子项数组，应用侧**必须**把子项紧接着父项放进同一 items 数组，
+// 展开时父行高度不变、子项按各自高度弹簧在下方逐行长出（父项下标 +1 起）。
+Item *acc(const char *n, Item **sub, int cnt);
+// 复选行：方形面开关，切换不弹 toast。可单独存在，也可作为 acc 的子项。
+Item *check(const char *n, bool on);
 // 对话框：标题 n、正文 body、变体 kind（TactDlgKind）、按钮标签。
 // ok 为空按 "OK"；cancel 为空时 ASK 默认 "CANCEL"（两键），其它变体为单键。
 Item *dialog(const char *title, const char *body, int kind, const char *ok = 0,

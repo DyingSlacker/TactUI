@@ -16,6 +16,7 @@ void sleepNow()
   loading = 0;
   errLook = false; // 错误提示样式随消息走，睡眠时一并清除
   chartFromMenu = false;
+  g_accOpen = 0;
   g_widget = g_widgetFrom = 0;
   widgetFlying = false;
   expand.x = expand.v = 0;
@@ -77,7 +78,10 @@ void step(int dir)
   {
     if (holding)
       return;
-    const int n = lvl().sel + dir;
+    int n = lvl().sel + dir;
+    // 展开组的子项只在展开时可见：逐格跳过隐藏行，光标不会落到“看不见的行”上。
+    while (n >= 0 && n < lvl().count && !rowShown(lvl().items[n], g_accOpen))
+      n += dir;
     if (n < 0 || n >= lvl().count)
     {
       (dir > 0 ? card.tp : card.bt).v += dir * 130.f;
@@ -233,6 +237,28 @@ static void confirm()
   }
   else if (screen == SC_LIST)
   {
+    if (it->kind == K_ACC)
+    {
+      // 展开：子项紧跟在父项之后，光标直接落到第一个子项（与参考稿一致）；
+      // BACK 把光标送回父行并收起，两者都不换层。
+      if (it->subCount > 0)
+      {
+        for (int i = 0; i < lvl().count; i++)
+        {
+          if (lvl().items[i] != it)
+            continue;
+          g_accOpen = it;
+          int k = i + 1;
+          while (k < lvl().count && lvl().items[k]->kidOf != it)
+            k++;
+          if (k < lvl().count)
+            lvl().sel = k;
+          scrollLeft = .8f;
+          break;
+        }
+      }
+      return;
+    }
     if (it->kind == K_GROUP)
     {
       // 列表里的分组：进入下一层，父层的 sel/cam 留在栈里。
@@ -284,10 +310,12 @@ static void confirm()
       bar.v = 0;
       setDigits(it->v, 0);
     }
-    else if (it->kind == K_SWITCH)
+    else if (it->kind == K_SWITCH || it->kind == K_CHECK)
     {
       it->on = !it->on;
-      say(msg2(it->n, it->on ? " ON" : " OFF"));
+      // 复选行安静切换（参考稿：chk 行不弹提示），只有单独存在的开关才报状态。
+      if (!it->kidOf)
+        say(msg2(it->n, it->on ? " ON" : " OFF"));
     }
   }
 }
@@ -312,6 +340,18 @@ static void goBack()
   // 列表时 confirm() 会把深度重置为 0 再 push。
   if (screen == SC_LIST)
   {
+    // 展开组优先收起：光标回到父行，列表本身不退层。
+    if (g_accOpen)
+    {
+      for (int i = 0; i < lvl().count; i++)
+        if (lvl().items[i] == g_accOpen)
+        {
+          lvl().sel = i;
+          break;
+        }
+      g_accOpen = 0;
+      return;
+    }
     if (g_depth > 1)
     {
       popLevel();

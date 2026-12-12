@@ -102,6 +102,8 @@ using tact::K_SYNC;
 using tact::K_INFO;
 using tact::K_OFF;
 using tact::K_CHART;
+using tact::K_ACC;
+using tact::K_CHECK;
 
 struct Level
 {
@@ -199,6 +201,14 @@ extern Spring widgetPos;
 extern Spring segX, hop, knobs[3];
 // TIME 调整时只让卡片内的数字弹一下，外框保持不动（反馈发生在内容而非容器）。
 extern Spring timeDigit;
+// 展开组：每个子项一根高度弹簧（0 = 收在父行里，1 = 整行 16px）。
+// 同一时刻只展开一个组，所以弹簧按 kidIdx 共用；收起时它先快速归零、无回弹，
+// 保证文字在光标落回父行之前就让出位置。
+extern Spring accRows[CAP_ACC_KIDS];
+// 组外其它行的压暗进度（1 = 40% 密度），与 accRows 同时驱动。
+extern Spring dimS;
+// 当前展开的组（0 = 没有）。
+extern Item *g_accOpen;
 
 extern Slot slots[3];
 // 主页温度大数字（4 倍字）的滚动槽位，与数值面板同款但独立实例。
@@ -299,6 +309,39 @@ inline Level &lvl() { return g_levels[g_depth]; }
 inline Item *cur() { return lvl().items[lvl().sel]; }
 inline bool iconOn(const Item *it) { return it->kind == K_SWITCH ? it->on : true; }
 
+// ---------------------------------------------------------------------------
+// 展开组几何：行高不再恒定 16px——子项按自己的高度弹簧从 0 长到 16px。
+// 没有展开组时 height 恒为 16、rowY 逐项累加 16（浮点精确），
+// 所以普通列表的像素结果与“i*16”逐位相同。
+// ---------------------------------------------------------------------------
+inline bool rowShown(const Item *m, const Item *open) { return !m->kidOf || m->kidOf == open; }
+inline float rowH(const Item *m) { return m->kidOf ? 16.f * accRows[m->kidIdx].x : 16.f; }
+// 第 upto 行的顶部 y（未减滚动 cam）。
+inline float rowY(const Level &L, int upto)
+{
+  float y = 0.f;
+  for (int i = 0; i < upto && i < L.count; i++)
+    y += rowH(L.items[i]);
+  return y;
+}
+// 可见行数（展开组的子项只在展开时计入），滚动条据此决定是否出现。
+inline int visCount(const Level &L)
+{
+  int n = 0;
+  for (int i = 0; i < L.count; i++)
+    if (rowShown(L.items[i], g_accOpen))
+      n++;
+  return n;
+}
+// 组内已勾选数量，父行右侧“n/5”用。
+inline int accOns(const Item *g)
+{
+  int n = 0;
+  for (int i = 0; i < g->subCount; i++)
+    n += g->sub[i]->on ? 1 : 0;
+  return n;
+}
+
 inline R focusRect()
 {
   return card.rect();
@@ -366,6 +409,10 @@ Item *newSw(const char *n, bool on);
 Item *newOpts(const char *n, const char **opts, int cnt);
 Item *newTime(const char *n, int h, int m);
 Item *newGroup(const char *n, Item **sub, int cnt);
+Item *newAcc(const char *n, Item **sub, int cnt);
+Item *newCheck(const char *n, bool on);
+// 展开组父行的计数文本 "n/5"（scratch 轮转缓冲，只在一帧内有效）。
+const char *accCount(const Item *g);
 Item *newDlg(const char *title, const char *body, int kind, const char *ok, const char *cancel);
 void addLeaf(Item *it);
 void resetAll();
@@ -384,7 +431,7 @@ void popLevel();
 // 动态字符串轮转缓冲：唯一 Id 做模板参数，实例化后是互相独立的缓冲组。
 // 引擎侧实例化 MSG2/INTSTR/PAD2/CHARSTR/CLOCKTEXT，应用侧 temp() 实例化 TEMP，
 // 各自编译单元各持一份，互不覆盖（不能只按尺寸复用实例化）。
-enum class ScratchId : uint8_t { MSG2, INTSTR, PAD2, CHARSTR, CLOCKTEXT, TEMP };
+enum class ScratchId : uint8_t { MSG2, INTSTR, PAD2, CHARSTR, CLOCKTEXT, TEMP, ACC };
 template <ScratchId Id, int N>
 static char *scratch()
 {

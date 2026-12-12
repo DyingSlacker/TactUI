@@ -32,6 +32,25 @@ static void drawSwitch(Item *m, float x, float y, float f, bool inv = false)
   }
 }
 
+// 复选行：9×9 方框 + 中心实心块。中心块从 0 弹到 5px（开关弹簧过冲时最宽 7px，
+// 正好填满内框），所以“勾选”读起来是方块涨满，而不是描对勾——与参考稿一致。
+// inv = true：卡片展开成白底时用 XOR，方框与中心块都反相。
+static void drawCheck(Item *m, float x, float y, float f, bool inv = false)
+{
+  const float c = clampf((m->a->x + m->b->x) / 2.f, 0.f, 1.3f);
+  const int ix = JR(x), iy = JR(y);
+  const int md = inv ? 2 : 1;
+  const int boxs[4][4] = {{0, 0, 9, 1}, {0, 8, 9, 1}, {0, 1, 1, 7}, {8, 1, 1, 7}};
+  for (int i = 0; i < 4; i++)
+    rect(ix + boxs[i][0], iy + boxs[i][1], boxs[i][2], boxs[i][3], md, f);
+  const int z = JR(5.f * c);
+  if (z > 0)
+  {
+    const int o = JR(4.5f - z / 2.f + .01f);
+    rect(ix + o, iy + o, z, z, md, f);
+  }
+}
+
 // 缩放转场里把内容坐标按 rowS 位移到卡片中心。引擎列表/焦点与应用侧曲线页共用。
 void place(float ax, float ay, float r)
 {
@@ -47,28 +66,51 @@ void place(float ax, float ay, float r)
 
 // 画一层列表。mode：0 = 静止，+1 = 层间滑入的那层，-1 = 滑出的那层。
 // 行位移 = 页面行弹簧（图标页→列表）+ 层间滑动的 dx。
+// 展开组：子项行高由 accRows 驱动从 0 长到 16px，并各自按“行顶～行顶+高度”裁剪，
+// 视觉上是从父行下沿长出来；展开期间组外行按 dimS 压到 40% 密度。
 static void drawListLevel(const Level &L, int mode, float e, bool active)
 {
   for (int i = 0; i < L.count; i++)
   {
     Item *m = L.items[i];
+    // 未展开组的子项：不画、也不占位（高度按 0 计）。
+    if (!rowShown(m, g_accOpen))
+      continue;
+    const float k = m->kidOf ? accRows[m->kidIdx].x : 1.f;
+    if (m->kidOf && k < .02f)
+      continue;
     if (active && i == L.sel && e > .002f)
       continue;
-    const int r = clampi(JR(clampf((i * 16.f - L.cam.x) / 16.f, 0.f, 3.f)), 0, 3);
+    const float base = rowY(L, i) - L.cam.x;
+    const int r = clampi(JR(clampf(base / 16.f, 0.f, 3.f)), 0, 3);
     // HTML 保留浮点 x 到 text()/rect() 内部逐列取整，不要提前取整。
     const float x = (1.f - pageRows[r].x) * 128.f + nestDx(r, mode);
     if (fabsf(x) >= 128.f)
       continue;
-    const float y = i * 16.f - L.cam.x + (active ? (i - L.sel) * e * 12.f : 0.f);
+    const float y = base + (active ? (i - L.sel) * e * 12.f : 0.f);
     // 非缩放转场时 place() 只把 DX/DY 清零，整行的可见范围就是 [y+3, y+12)。
     // 完全离屏的行直接跳过：rect() 虽然会裁剪，但 text() 仍要为每行每个亮点
     // 逐列逐位调用它。SYSTEM 有 6 行而屏上只能放 4 行，平时两行白跑上千次。
     // 缩放转场里 rowS 的位移会把离屏行挪进视野，所以 g_Zactive 时不做这个跳过。
     if (!g_Zactive && (y >= 64.f || y + 12.f <= 0.f))
       continue;
-    const float f = active ? 1.f - clamp01(e) : 1.f;
+    // 展开组时组外的行退到 40% 密度：视觉焦点只在展开出来的那几行上。
+    const float f = (active ? 1.f - clamp01(e) : 1.f) *
+                    (g_accOpen && m != g_accOpen ? lerpf(1.f, .4f, dimS.x) : 1.f);
     const int on = active && i == L.sel ? SINK : 0;
     place(30, y + 8, y / 16.f);
+    if (m->kidOf)
+    {
+      // 子项：文字缩进 8px，右侧 9×9 复选框；裁剪带让它在展开途中“从父行里露出来”。
+      const int ct = clipTop, cb = clipBottom;
+      clipTop = max(ct, JR(y));
+      clipBottom = min(cb, JR(y + 16.f * k));
+      text(m->n, x + 14 + on, y + 4 + on, 1, 1, f);
+      drawCheck(m, x + 112, y + 3, f);
+      clipTop = ct;
+      clipBottom = cb;
+      continue;
+    }
     text(m->n, x + 6 + on, y + 4 + on, 1, 1, f);
     place(110, y + 8, y / 16.f);
     // OPTS/TIME/NUM 的右侧值都是同一套右对齐绘制，先选字符串再画一次。
@@ -82,15 +124,38 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
       rv = intStr(m->v);
     if (m->kind == K_GROUP || m->kind == K_INFO)
       text(">", x + 116 + (active && i == L.sel ? arrow.x * 4.f : 0.f), y + 4, 1, 1, f);
+    if (m->kind == K_ACC)
+    {
+      // 父行右侧：已勾选计数；展开时换成 5 点 "v" + 左侧引导条，收起时是 ">"。
+      const char *cnt = accCount(m);
+      text(cnt, x + 111 - width(cnt), y + 4, 1, 1, f);
+      if (g_accOpen == m)
+      {
+        static const int8_t chev[5][2] = {{0, 0}, {1, 1}, {2, 2}, {3, 1}, {4, 0}};
+        for (int q = 0; q < 5; q++)
+          rect(x + 116 + chev[q][0], y + 6 + chev[q][1], 1, 1, 1, f);
+        float len = 0.f;
+        for (int q = 0; q < m->subCount; q++)
+          len += accRows[q].x * 16.f;
+        const int hl = JR(min(len, 48.f));
+        if (hl > 0)
+          rect(x + 5, y + 14, 1, hl, 1, f);
+      }
+      else
+        text(">", x + 116 + (active && i == L.sel ? arrow.x * 4.f : 0.f), y + 4, 1, 1, f);
+    }
     if (rv)
       text(rv, x + 121 - width(rv), y + 4, 1, 1, f);
-    if (m->kind == K_SWITCH)
+    if (m->kind == K_SWITCH || m->kind == K_CHECK)
     {
 #if TACT_SELFTEST
       if (active && i == L.sel)
         g_dbgSelDrawn = 1;
 #endif
-      drawSwitch(m, x + 104, y + 3, f);
+      if (m->kind == K_CHECK)
+        drawCheck(m, x + 104, y + 3, f);
+      else
+        drawSwitch(m, x + 104, y + 3, f);
     }
   }
 }
@@ -491,10 +556,10 @@ static void drawExpandCard(Item *it, float x, float y, float w, float h, int sin
   rect(x, y, w, h, 1, clampf(fill.x - e * 1.2f));
   DX = JR(sink + (screen == SC_PANEL ? nudge.x * e : 0.f));
   DY = JR(sink);
-  const float row = lvl().sel * 16.f - lvl().cam.t;
+  const float row = rowY(lvl(), lvl().sel) - lvl().cam.t;
   // intStr 用的是轮转缓冲：必须仍在画标题之前取，字符串内容才和原来一致。
   const char *value = it->kind == K_NUM ? intStr(it->v) : "";
-  text(it->n, lerpf(6, 8, ex), lerpf(row + 4, 7, ex), 1, 2);
+  text(it->n, it->kidOf ? 14.f : lerpf(6, 8, ex), lerpf(row + 4, 7, ex), 1, 2);
   if (e > .5f)
     rect(card.lo.x + 1, card.tp.x + 15, (w - 2) * clampf((e - .5f) * 2.f), 1);
   if (it->kind == K_OPTS)
@@ -506,7 +571,8 @@ static void drawExpandCard(Item *it, float x, float y, float w, float h, int sin
   // 展开/收起期间选中行由这张卡片绘制（drawList 会跳过它）。没有面板的类型
   // 必须自己把行右侧的信息补画出来，否则从面板退回列表、光标马上移到开关行时，
   // 开关会消失到 expand 落回 0.002 为止——也就是几百毫秒。
-  if (it->kind == K_SWITCH || it->kind == K_GROUP || it->kind == K_INFO)
+  if (it->kind == K_SWITCH || it->kind == K_CHECK || it->kind == K_GROUP ||
+      it->kind == K_ACC || it->kind == K_INFO)
   {
     const int sdx = DX, sdy = DY;
     DX = DY = 0; // 行内开关/箭头不跟 SINK 位移，和 drawList 的取位保持一致
@@ -516,6 +582,28 @@ static void drawExpandCard(Item *it, float x, float y, float w, float h, int sin
 #if TACT_SELFTEST
       g_dbgSelDrawn = 1;
 #endif
+    }
+    else if (it->kind == K_CHECK)
+    {
+      // 子项在列表里靠右 8px（x=112），卡片接管时也要用同一位置，否则收尾时会横跳。
+      drawCheck(it, it->kidOf ? 112.f : 104.f, row + 3.f, 1.f, true);
+#if TACT_SELFTEST
+      g_dbgSelDrawn = 1;
+#endif
+    }
+    else if (it->kind == K_ACC)
+    {
+      // 计数与展开箭头和列表里同款；卡片展开成白底，所以用 XOR 绘制取反。
+      const char *cnt = accCount(it);
+      text(cnt, 111.f - width(cnt), row + 4.f, 1, 2);
+      if (g_accOpen == it)
+      {
+        static const int8_t chev[5][2] = {{0, 0}, {1, 1}, {2, 2}, {3, 1}, {4, 0}};
+        for (int q = 0; q < 5; q++)
+          rect(116.f + chev[q][0], row + 6.f + chev[q][1], 1, 1, 2);
+      }
+      else
+        text(">", 116.f + arrow.x * 4.f, row + 4.f, 1, 2);
     }
     else
       text(">", 116.f + arrow.x * 4.f, row + 4.f, 1, 2);

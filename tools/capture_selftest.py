@@ -32,14 +32,14 @@ def main():
     s.reset_input_buffer()
 
     lines = []
-    deadline = time.time() + 90
+    deadline = time.time() + 120
     while time.time() < deadline:
         raw = s.readline()
         if not raw:
             continue
         text = raw.decode("utf-8", "replace").rstrip("\r\n")
         lines.append(text)
-        if text.startswith("DIALOG:"):
+        if text.startswith("ACC:"):  # 最后一段（展开组）收尾
             break
     s.close()
 
@@ -47,7 +47,8 @@ def main():
         f.write("\n".join(lines) + "\n")
     print("captured %d lines -> %s" % (len(lines), args.out))
     for l in lines:
-        if l.startswith(("ALL:", "TAIL:", "FALL:", "WALL:", "TALL:", "DALL:", "LEVELS:", "NEST:", "SWITCH:", "WIDGET:", "TOAST:", "DIALOG:")):
+        if l.startswith(("ALL:", "TAIL:", "FALL:", "WALL:", "TALL:", "DALL:", "AALL:", "LEVELS:",
+                         "NEST:", "SWITCH:", "WIDGET:", "TOAST:", "DIALOG:", "ACC:")):
             print(l)
 
 

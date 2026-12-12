@@ -36,6 +36,11 @@ Spring chartPos(0, .38f, .76f), shake(0, .20f, .25f);
 Spring widgetPos(0, .38f, .76f);
 Spring segX(18, .28f, .7f), hop(0, .28f, .45f), knobs[3];
 Spring timeDigit(0, .22f, .42f);
+// 展开组：子项高度弹簧的 response/damping 由 updateFeedback 逐帧写入
+// （展开 .32 + j*.04 / .76，收起 .17 / 1），这里只管初值。
+Spring accRows[CAP_ACC_KIDS];
+Spring dimS(0, .30f, 1.f);
+Item *g_accOpen = 0;
 
 Slot slots[3];
 Slot hslots[4];

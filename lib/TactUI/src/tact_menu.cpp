@@ -76,6 +76,34 @@ Item *newGroup(const char *n, Item **sub, int cnt)
   it->subCount = cnt;
   return it;
 }
+// 展开式分组：子项必须是**紧随父项**的同一数组元素（见 tact_model.h 的约定）。
+// 这里只回填 kidOf/kidIdx，让绘制端能按“父项下标 +1 + kidIdx”算出子行位置。
+Item *newAcc(const char *n, Item **sub, int cnt)
+{
+  Item *it = mk(n, K_ACC);
+  cnt = clampi(cnt, 0, CAP_ACC_KIDS); // 弹簧按 kidIdx 索引，越界会踩到 dimS
+  it->sub = sub;
+  it->subCount = cnt;
+  for (int k = 0; k < cnt; k++)
+  {
+    sub[k]->kidOf = it;
+    sub[k]->kidIdx = (uint8_t)k;
+  }
+  return it;
+}
+// 复选行复用开关的 on/defv 与 a/b 弹簧，只换面（见 drawCheck）。
+Item *newCheck(const char *n, bool on)
+{
+  Item *it = newSw(n, on);
+  it->kind = K_CHECK;
+  return it;
+}
+const char *accCount(const Item *g)
+{
+  char *p = scratch<ScratchId::ACC, 8>();
+  snprintf(p, 8, "%d/%d", accOns(g), g->subCount);
+  return p;
+}
 Item *newDlg(const char *title, const char *body, int kind, const char *ok, const char *cancel)
 {
   Item *it = mk(title, K_DIALOG);
@@ -140,6 +168,7 @@ bool pushLevel(Item **items, int count)
 {
   if (g_depth + 1 >= LEVEL_MAX)
     return false;
+  g_accOpen = 0; // 换层时必须收起展开组：新层的 items 里没有它的子项
   Level &n = g_levels[++g_depth];
   n.items = items;
   n.count = count;
@@ -150,6 +179,7 @@ bool pushLevel(Item **items, int count)
 
 void popLevel()
 {
+  g_accOpen = 0;
   if (g_depth > 0)
     --g_depth;
 }

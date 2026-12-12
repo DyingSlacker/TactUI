@@ -87,7 +87,8 @@ static void updateFocusTarget(Item *it, bool plain)
 {
   if (screen == SC_LIST)
   {
-    const float top = lvl().sel * 16.f;
+    // 展开组会把下方行整体推下去，滚动目标必须用累计行高，不能再用 sel*16。
+    const float top = rowY(lvl(), lvl().sel);
     if (top < lvl().cam.t)
       lvl().cam.t = top;
     if (top + 16.f > lvl().cam.t + 64.f)
@@ -269,9 +270,21 @@ static void updateFeedback(bool plain)
   press.response = press.t ? .1f : .24f;
   press.damping = press.t ? 1.f : .45f;
   Item *it = cur();
-  arrow.t = (screen == SC_LIST && it->kind == K_GROUP) ? 1.f : 0.f;
-  thumb.t = lvl().count > 4 ? (float)lvl().sel / (lvl().count - 1) : 0.f;
-  thumbShow.t = (screen == SC_LIST && lvl().count > 4 && scrollLeft > 0.f) ? 1.f : 0.f;
+  arrow.t = (screen == SC_LIST && (it->kind == K_GROUP || it->kind == K_ACC)) ? 1.f : 0.f;
+  // 展开组：子项高度按 kidIdx 逐行错开（.32 + j*.04），收起用更快的 .17 且无回弹，
+  // 让文字在光标落回父行之前就让出位置。dimS 与它们同步，组外行退到 40% 密度。
+  Item *g = g_accOpen;
+  for (int k = 0; k < CAP_ACC_KIDS; k++)
+  {
+    const bool on = g && k < g->subCount;
+    accRows[k].t = on ? 1.f : 0.f;
+    accRows[k].response = on ? .32f + k * .04f : .17f;
+    accRows[k].damping = on ? .76f : 1.f;
+  }
+  dimS.t = g ? 1.f : 0.f;
+  const int vn = visCount(lvl());
+  thumb.t = vn > 4 ? (float)lvl().sel / (vn - 1) : 0.f;
+  thumbShow.t = (screen == SC_LIST && vn > 4 && scrollLeft > 0.f) ? 1.f : 0.f;
   tick.t = (toast.x > .8f && toastIcon) ? 1.f : 0.f;
   // 对话框变体图标：卡片展开到 70% 后起划；关闭时 dlg 回落，图标随内容反向擦除。
   dlgTick.t = (screen == SC_DIALOG && dlg.x > .7f) ? 1.f : 0.f;

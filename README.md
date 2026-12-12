@@ -96,12 +96,12 @@ tools目录下有配套自检程序，便于Agent自动检测UI与动画变化�
 
 | 文件 | 作用 |
 | --- | --- |
-| `capture_selftest.py` | 串口抓取自检输出：拉低 EN 复位、最多等 90 s，收到 `DIALOG:` 后停止，默认写入脚本同目录的 `selftest_capture_latest.txt`；`-p/--port` 指定串口（缺省取 `TACT_PORT`，再缺省 `COM4`），`-o/--out` 指定输出路径 |
+| `capture_selftest.py` | 串口抓取自检输出：拉低 EN 复位、最多等 120 s，收到 `ACC:` 后停止，默认写入脚本同目录的 `selftest_capture_latest.txt`；`-p/--port` 指定串口（缺省取 `TACT_PORT`，再缺省 `COM4`），`-o/--out` 指定输出路径 |
 | `selftest_baseline.txt` | 库拆分前的冻结基线（原始单文件引擎），零差异比对的起点 |
 | `selftest_capture.txt` | 内核/平台层拆分完成后的抓取；与 baseline 的 33 个哈希逐字节一致 |
 | `selftest_capture_B.txt` | 内容反转（菜单/图标/页面迁入 `src/demo_app.cpp`、经 `TactApp` 读取）后的抓取；除恢复 `K_TIME` 默认时间 7:30 外与上一阶段一致 |
 | `selftest_capture_C.txt` | 便捷 API 收口（`tact::setInput`、`tact::` 构造器等）后的抓取；与 `_B` 逐字节相同 |
-| `selftest_capture_latest.txt` | 当前基线：五个自检脚本的全部 `SEG/ALL/TAIL` 值，回归时直接与此文件比对 |
+| `selftest_capture_latest.txt` | 当前基线：六个自检脚本的全部 `SEG/ALL/TAIL` 值（含展开组 `ASEG/AALL`），回归时直接与此文件比对 |
 
 抓取流程：以 `-DTACT_SELFTEST=1` 编译烧录后运行
 `python tools/capture_selftest.py -p COM4`，再逐段对照 `selftest_capture_latest.txt`。

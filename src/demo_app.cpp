@@ -40,7 +40,7 @@ static int chartY(float v) { return JR(clampf(40.f - (v - 24.6f) * 11.f, 20.f, 6
 static Item *g_bright, *g_volume, *g_timer, *g_motion, *g_wireless, *g_invert, *g_autoSleep, *g_calm;
 static Item *g_erase; // ERASE 对话框：确认后复位全部设置
 static Item *g_dlgSub[4]; // 对话框变体演示（完成/询问/警告/错误），自检脚本也用它
-static Item *g_displaySub[3], *g_soundSub[2], *g_systemSub[8], *g_timeSub[2];
+static Item *g_displaySub[3], *g_soundSub[8], *g_systemSub[8], *g_timeSub[2];
 
 static void buildModel()
 {
@@ -58,6 +58,20 @@ static void buildModel()
   Item *keyTone = newSw("KEY TONE", true);
   g_soundSub[0] = g_volume;
   g_soundSub[1] = keyTone;
+  // ALERTS：可展开的复选组（参考稿 SOUND 菜单里的同名控件）。子项必须紧跟父项
+  // 放在同一个数组里——展开时按高度弹簧逐行从父行下方长出来，收起时高度归零、
+  // 行直接跳过；父行右侧显示“已勾选/总数”，展开后光标落到第一个子项。
+  static Item *alertSub[5];
+  static const char *alertNames[5] = {"TEMP", "BATTERY", "WIFI", "TIMER", "UPDATE"};
+  static const bool alertDef[5] = {true, false, true, false, false};
+  for (int i = 0; i < 5; i++)
+  {
+    alertSub[i] = newCheck(alertNames[i], alertDef[i]);
+    addLeaf(alertSub[i]); // 进叶子表：a/b 弹簧才会跟随 on 变化
+  }
+  g_soundSub[2] = newAcc("ALERTS", alertSub, 5);
+  for (int i = 0; i < 5; i++)
+    g_soundSub[3 + i] = alertSub[i];
 
   // 主菜单不再直接放开关：WIRELESS 改成子页面，真正的开关放进去。
   static Item *wirelessSub[1];
@@ -95,7 +109,7 @@ static void buildModel()
   g_timeSub[1] = sync;
 
   g_root[0] = newGroup("DISPLAY", g_displaySub, 3);
-  g_root[1] = newGroup("SOUND", g_soundSub, 2);
+  g_root[1] = newGroup("SOUND", g_soundSub, 8);
   g_root[2] = newGroup("WIRELESS", wirelessSub, 1);
   // 四种对话框变体（完成/询问/警告/错误）：正常固件挂在 SYSTEM → DIALOG；
   // 自检固件不进菜单树（冻结树保持 6 项），仅供第五段脚本经 tact_demo_dialog 打开。
