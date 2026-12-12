@@ -565,7 +565,9 @@ static void drawExpandCard(Item *it, float x, float y, float w, float h, int sin
   rect(x, y, w, h, 1, clampf(fill.x - e * 1.2f));
   DX = JR(sink + (screen == SC_PANEL ? nudge.x * e : 0.f));
   DY = JR(sink);
-  const float row = rowY(lvl(), lvl().sel) - lvl().cam.t - (it->kidOf ? accScroll.x * 16.f : 0.f);
+  // 这是"画一行字"，必须和 drawList 用同一套动画几何；用 cam.t 会让选中行
+  // 在展开组相机移动时比上下邻居先到 32px，屏上直接裂开一行。
+  const float row = rowY(lvl(), lvl().sel) - lvl().cam.x - (it->kidOf ? accScroll.x * 16.f : 0.f);
   // intStr 用的是轮转缓冲：必须仍在画标题之前取，字符串内容才和原来一致。
   const char *value = it->kind == K_NUM ? intStr(it->v) : "";
   text(it->n, it->kidOf ? 14.f : lerpf(6, 8, ex), lerpf(row + 4, 7, ex), 1, 2);

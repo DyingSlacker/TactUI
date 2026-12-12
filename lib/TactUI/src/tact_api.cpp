@@ -58,6 +58,7 @@ void tact_ui_init()
   TACT_APP.buildModel();
   g_accOpen = 0;
   accScroll.reset(0.f);
+  camGlide = false;
   g_depth = 0;
   lvl().items = g_root;
   lvl().count = 8;

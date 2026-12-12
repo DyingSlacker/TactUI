@@ -210,6 +210,10 @@ extern Spring dimS;
 // 组内子窗滚动量（单位：行）。子项多于 3 个时窗口跟随光标，
 // 让展开出来的行始终只占屏内 3 行，与参考稿的 ks 弹簧一致。
 extern Spring accScroll;
+// 相机“滑行”模式：展开组开合会让相机目标整段跳变（不是一格 16px）。
+// 这时相机改用参考稿的近临界阻尼 .36/.76 一次滑到位，走完再切回列表滚动的
+// .28/.55。否则 32px 的跳变会冲过 3~4px，整屏要晃四十多帧才停。
+extern bool camGlide;
 // 当前展开的组（0 = 没有）。
 extern Item *g_accOpen;
 
@@ -325,6 +329,18 @@ inline float rowY(const Level &L, int upto)
   float y = 0.f;
   for (int i = 0; i < upto && i < L.count; i++)
     y += rowH(L.items[i]);
+  return y;
+}
+// 目标高度：子项只分“完全收起 0 / 完全展开 16”，不含展开动画。
+// 相机目标、焦点锚点、滚动上限一律用它（参考稿的 hT）——绘制用 rowY（动画值，hK）。
+// 混用会让相机上限跟着生长中的行高一起抬，cam.t 被夹成一小段一小段地往上爬，
+// 整屏看起来就是在追着布局跑。
+inline float rowHT(const Item *m, const Item *open) { return m->kidOf ? (m->kidOf == open ? 16.f : 0.f) : 16.f; }
+inline float rowYT(const Level &L, int upto)
+{
+  float y = 0.f;
+  for (int i = 0; i < upto && i < L.count; i++)
+    y += rowHT(L.items[i], g_accOpen);
   return y;
 }
 // 顶层行数（不含子项），收起状态下的滚动条按它算。

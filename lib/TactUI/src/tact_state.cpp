@@ -42,6 +42,8 @@ Spring accRows[CAP_ACC_KIDS];
 Spring dimS(0, .30f, 1.f);
 // 子窗滚动（单位：行）：组内子项超过 3 个时窗口跟着光标走，与参考稿的 ks 一致。
 Spring accScroll(0, .30f, .76f);
+// 相机滑行标志（见 tact_internal.h）：布局跳变期间临时换成近临界阻尼。
+bool camGlide = false;
 Item *g_accOpen = 0;
 
 Slot slots[3];

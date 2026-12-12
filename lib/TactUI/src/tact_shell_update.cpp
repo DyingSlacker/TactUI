@@ -87,6 +87,7 @@ static void updateFocusTarget(Item *it, bool plain)
 {
   if (screen == SC_LIST)
   {
+    const float prevCam = lvl().cam.t;
     // 展开组会把下方行整体推下去，滚动目标必须用累计行高，不能再用 sel*16。
     if (g_accOpen)
     {
@@ -99,19 +100,30 @@ static void updateFocusTarget(Item *it, bool plain)
           gi = i;
           break;
         }
-      lvl().cam.t = rowY(lvl(), gi);
+      lvl().cam.t = rowYT(lvl(), gi);
     }
     else
     {
-      const float top = rowY(lvl(), lvl().sel);
+      const float top = rowYT(lvl(), lvl().sel);
       if (top < lvl().cam.t)
         lvl().cam.t = top;
       if (top + 16.f > lvl().cam.t + 64.f)
         lvl().cam.t = top - 48.f;
     }
     // 行数不足一屏时不能滚出空白（参考稿最后一步 clamp）。
-    const float total = rowY(lvl(), lvl().count);
+    const float total = rowYT(lvl(), lvl().count);
     lvl().cam.t = clampf(lvl().cam.t, 0.f, max(0.f, total - 64.f));
+    // 相机目标一次跳超过一格，只可能是展开组开合（整段布局跳变）。
+    // 这属于“整屏换位”，用列表滚动的 .28/.55 会冲过头 3~4px 再晃四十多帧，
+    // 肉眼就是“整页在抖”。改用参考稿的近临界阻尼 .36/.76 一次滑到位。
+    if (fabsf(lvl().cam.t - prevCam) > 16.5f)
+      camGlide = true;
+    // 到位（吸附后 x==t、v==0）才交还给列表滚动的手感。中途交还时速度还很大，
+    // 会被 .55 阻尼再推过头 0.7px、多晃十几帧。
+    if (camGlide && lvl().cam.x == lvl().cam.t && lvl().cam.v == 0.f)
+      camGlide = false;
+    lvl().cam.response = camGlide ? .36f : SCROLL_RESP;
+    lvl().cam.damping = camGlide ? .76f : SCROLL_DAMP;
   }
   const PageDesc &pg = PAGES[screen];
   R target = pg.anchor(it);
