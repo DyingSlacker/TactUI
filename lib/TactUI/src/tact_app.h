@@ -73,6 +73,12 @@ struct TactApp
   //   4. 回调里不要改模型/光标/层级，也不要弹 toast —— 要提示用户请用
   //      tact_notify()（入队，由下一帧 update 展开），避免重入输入阶段。
   void (*changed)(const tact::Item *it);
+  // 冷启动批量恢复的收尾（tact::restoreDone()）。与 changed(nullptr) 刻意分开：
+  // 两者都是“全部设置都变了”，但 changed(nullptr) 来自 resetAll（回到出厂值，
+  // 应用该把默认值写回存储），restored 则是刚把存储里的值装进来、**不能回写**。
+  // 合成一个信号时应用只能二选一：复位不落盘，或每次开机擦一次 flash。
+  // 可以不实现（空指针）。
+  void (*restored)();
 };
 
 extern const TactApp TACT_APP;
@@ -81,7 +87,7 @@ extern const TactApp TACT_APP;
 // 中间插一个同类型函数指针不会报错，而是让后面整串静默错位——症状是“某个钩子
 // 被隔壁函数顶掉”，而且只有到那一页才看得见。把字段数钉死，加字段就必须同时
 // 改这张表和断言。
-static_assert(sizeof(TactApp) == 20 * sizeof(void *),
+static_assert(sizeof(TactApp) == 21 * sizeof(void *),
               "TactApp 字段数变了：同步更新 demo_app.cpp 的 TACT_APP 初始化列表与本断言");
 
 } // namespace tacti

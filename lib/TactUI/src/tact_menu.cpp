@@ -12,18 +12,25 @@ namespace tacti {
 // ---------------------------------------------------------------------------
 static Item g_items[CAP_ITEMS];
 int g_nitems = 0;
+// 溢出的项统一扔进这个垃圾桶槽，**不再复用池里的最后一槽**：从前的写法里，
+// 调用方拿到最后一槽后会继续写 v/on/a/b，等于把第 CAP_ITEMS 个合法项的值
+// 改成了溢出项的值（屏上是“某一项自己变了”，断电重启又好了，极难查）。
+// 溢出的项彼此仍然共用这一个槽（除非给每项单独分配内存），但已有项不再受害。
+static Item g_faultItem;
+// 开关弹簧的备用池：溢出项共用它们（a/b 仍是两根，前导/跟随的相位差保住）。
+static Spring g_faultA, g_faultB;
 
 Item *mk(const char *n, Kind k)
 {
   // 容量保护：static_assert 已保证当前模型不越界，这里防后续扩展时悄悄踩坏相邻静态数据。
+  Item *it;
   if (g_nitems >= CAP_ITEMS)
   {
-    // 池满：后续每一项都会拿到同一个槽、字段互相覆盖（屏幕上表现为“两项共用一个
-    // 值”“改 A 变了 B”）。宁愿返回最后一槽也不越界写，但必须留下证据。
     g_modelFault |= MF_ITEMS;
-    return &g_items[CAP_ITEMS - 1];
+    it = &g_faultItem;
   }
-  Item *it = &g_items[g_nitems++];
+  else
+    it = &g_items[g_nitems++];
   // 池槽位复用：先清掉上一轮 buildModel 的残留字段（info/v/on/a/b/sub 等），
   // 否则重复 tact_ui_init() 且模型结构变化时旧值会漏进新项。
   *it = Item();
@@ -51,8 +58,11 @@ Item *newSw(const char *n, bool on)
   }
   else
   {
-    // 容量保护：多个开关共用最后一根弹簧，切一个全部同步动。置位留证。
-    it->a = it->b = &g_switchSprings[CAP_SWITCH_SPRINGS - 1];
+    // 容量保护：溢出项共用备用弹簧，切一个会让其它溢出项同步动（它们本来就是
+    // 一组的错），但**不会重置最后一根合法弹簧**。从前这里指向池内最后一槽，
+    // 下面两行赋值会把那个开关的动画清零，看起来是“某个开关自己弹了一下”。
+    it->a = &g_faultA;
+    it->b = &g_faultB;
     g_modelFault |= MF_SWSPRING;
   }
   *it->a = Spring(on ? 1.f : 0.f, MOVE, BOUNCY);
@@ -91,7 +101,7 @@ Item *newAcc(const char *n, Item **sub, int cnt)
 {
   Item *it = mk(n, K_ACC);
   if (cnt < 0 || cnt > CAP_ACC_KIDS)
-    g_modelFault |= MF_ACC; // 弹簧按 kidIdx 索引，越界会踩到 dimS
+    g_modelFault |= MF_ACCCOUNT; // 高度弹簧按 kidIdx 索引，越界会踩到 dimS
   cnt = clampi(cnt, 0, CAP_ACC_KIDS);
   it->sub = sub;
   it->subCount = cnt;
@@ -100,7 +110,7 @@ Item *newAcc(const char *n, Item **sub, int cnt)
     // 组类型按首项嗅探（accRadio），组内混用 check/radio 会让“单选互斥”
     // 把复选勾一起清掉。这种组没有合理解释，构造期就记一笔。
     if (k > 0 && sub[k]->kind != sub[0]->kind)
-      g_modelFault |= MF_ACC;
+      g_modelFault |= MF_ACCMIX;
     sub[k]->kidOf = it;
     sub[k]->kidIdx = (uint8_t)k;
   }
@@ -122,6 +132,9 @@ Item *newRadio(const char *n, bool on)
 }
 // 单选互斥：把选中态搬到 it 上。只改模型、不回调——用户按键（confirm 的 K_RADIO
 // 分支）与程序设值（tact::setIndex）共用这一份，两条路径的动画和回调才一致。
+// 只清同组的 K_RADIO：混组（check + radio）里复选勾不会被“互斥”误清。
+// 组类型由 accRadio 嗅首项判定，全是 radio 的组怎么调整顺序都还是单选组；
+// 真正的危险是混用，那条已在 newAcc 里记 MF_ACCMIX。
 void selectRadio(Item *it)
 {
   if (!it)
@@ -200,6 +213,15 @@ void commit(Item *it)
     TACT_APP.changed(it);
 }
 
+// 批量恢复的收尾。刻意不走 commit(0)：那个信号已经被 resetAll 占用，语义是
+// “回到出厂值，请写回存储”；这里是“刚从存储装好，别再写回去”。两者合成一个
+// 信号时，应用要么复位不落盘（重启又回来），要么每次开机擦一次 flash。
+void notifyRestored()
+{
+  if (TACT_APP.restored)
+    TACT_APP.restored();
+}
+
 void resetAll()
 {
   for (int k = 0; k < g_nleaves; k++)
@@ -214,7 +236,7 @@ void resetAll()
     if (!it->hasDef)
       continue;
     if (it->kind == K_OPTS)
-      it->i = it->defi;
+      it->i = 0; // 选项没有初值参数，构造值恒为 0（原 defi 从未被赋值，已删除）
     else if (it->kind == K_NUM)
       it->v = it->defv;
     else if (it->kind == K_SWITCH || it->kind == K_CHECK || it->kind == K_RADIO)
@@ -289,6 +311,20 @@ bool setIndex(Item *g, int i, bool notify)
     commit(g->sub[i]);
   return true;
 }
+bool setTime(Item *it, int h, int m, bool notify)
+{
+  if (!it || it->kind != K_TIME)
+    return false;
+  h = clampi(h, 0, 23);
+  m = clampi(m, 0, 59);
+  if (it->time[0] == h && it->time[1] == m)
+    return false;
+  it->time[0] = h;
+  it->time[1] = m;
+  if (notify)
+    commit(it);
+  return true;
+}
 
 // ---------------------------------------------------------------------------
 // 统一值访问器：所有控件用同一对函数读写“当前值”，应用侧不再按 kind 分支。
@@ -355,18 +391,10 @@ bool itemSetValue(Item *it, int v, bool notify)
   case K_OPTS:
     return setOpt(it, v, notify);
   case K_TIME:
-  {
+    // “值”就是当天分钟数：0..23*60+59。越界不猜，交给调用方修正。
     if (v < 0 || v > 23 * 60 + 59)
       return false;
-    const int h = v / 60, m = v % 60;
-    if (it->time[0] == h && it->time[1] == m)
-      return false;
-    it->time[0] = h;
-    it->time[1] = m;
-    if (notify)
-      commit(it);
-    return true;
-  }
+    return setTime(it, v / 60, v % 60, notify);
   default:
     return false;
   }

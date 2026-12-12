@@ -250,11 +250,13 @@ extern int g_nitems;
 enum ModelFault : uint8_t
 {
   MF_NONE = 0,
-  MF_ITEMS = 1,    // 菜单项池满：后续项全部共用一个槽，字段互相覆盖
+  MF_ITEMS = 1,    // 菜单项池满：后续项全部落到垃圾桶槽，彼此字段互相覆盖
   MF_LEAVES = 2,   // 叶子表满：该行不进表（开关弹簧不跟随、resetAll 漏掉它）
-  MF_SWSPRING = 4, // 开关弹簧池满：多个项共用最后一根弹簧，切一个全动
-  MF_ACC = 8,      // 展开组子项超上限，或组内 kind 混用（只有同一时刻一种）
-  MF_OPTS = 16     // 选项滚轮超过 3 项（opts 固定 3 槽）
+  MF_SWSPRING = 4, // 开关弹簧池满：溢出项共用两根备用弹簧，切一个会带着别人动
+  MF_ACCCOUNT = 8, // 展开组构造非法：子项超上限（> CAP_ACC_KIDS）或参数为空
+  MF_OPTS = 16,    // 选项滚轮超过 3 项（opts 固定 3 槽）
+  MF_ACCMIX = 32,  // 展开组内 kind 混用（check 与 radio 同组，“互斥”会误清勾选）
+  MF_PUT = 64      // put() 目标数组容量不足（父项 + 子项放不下）
 };
 extern uint8_t g_modelFault;
 
@@ -495,10 +497,13 @@ void normalizeRadios();
 
 // 写入门面（内核侧）：notify = false 时只改模型不回调，供批量恢复使用。
 // 返回 true 表示值真的变了（notify 时已回调）；类型不符/越界/无变化返回 false。
+// **这是修改模型的唯一入口**：按键处理里也调它们（confirm / 数值面板 / 选项
+// 滚轮 / 时间页 / 图标页开关），所以判重、夹范围、回调次数只有一份实现。
 bool setOn(Item *it, bool on, bool notify);
 bool setNum(Item *it, int v, bool notify);
 bool setOpt(Item *it, int i, bool notify);
 bool setIndex(Item *g, int i, bool notify);
+bool setTime(Item *it, int h, int m, bool notify);
 // 统一值访问器（内核侧实现，tact::value/setValue 只是转发）：
 // 按 kind 分派到 setOn/setNum/setOpt/setIndex，路径与用户按键完全相同。
 // 单选组按“语义值”定位子项（vals 为空时值就是下标）。
@@ -508,6 +513,10 @@ bool itemSetValue(Item *it, int v, bool notify);
 // 一次“真正的变化”只调一次（由调用点保证真的变了）；it == 0 表示整批复位
 // （resetAll），应用应当重新读取全部设置。回调里不要改模型/光标/层级。
 void commit(Item *it);
+// 冷启动批量恢复的收尾信号（tact::restoreDone）。与 commit(0) 刻意分开：
+// 两者都是“全部设置都变了”，但 resetAll 要应用把出厂值写回存储，而这里刚把
+// 存储里的值装进来、绝不能回写。合成一个信号时应用只能二选一。
+void notifyRestored();
 extern int g_changeCalls;
 const char *msg2(const char *a, const char *b);
 const char *intStr(int v);

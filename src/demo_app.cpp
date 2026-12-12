@@ -42,8 +42,12 @@ static Item *g_erase; // ERASE 对话框：确认后复位全部设置
 static Item *g_dlgSub[4]; // 对话框变体演示（完成/询问/警告/错误），自检脚本也用它
 static Item *g_displaySub[7], *g_soundSub[9], *g_systemSub[8], *g_timeSub[2];
 static Item *g_theme; // 单选组（THEME → DARK/LIGHT/AUTO）
+#if TACT_SELFTEST
 // 设置提交回调的累计次数：appInit 清零，与引擎的 g_changeCalls 同步归零。
+// 只服务自检，正式固件里不需要这个计数器（从前它无条件 +1，白占热路径）。
 static int g_changes = 0;
+static int g_restores = 0; // restored() 被调了几次：批量恢复只应报一次
+#endif
 
 static void buildModel()
 {
@@ -205,7 +209,10 @@ static void buildModel()
 // 冷启动数据复位：填充采样缓冲、初始化主页大数字、复位采样计数。
 static void appInit()
 {
+#if TACT_SELFTEST
   g_changes = 0; // 冷启动：回调计数与引擎的 g_changeCalls 一起归零
+  g_restores = 0;
+#endif
   for (int i = 0; i < 57; i++)
     samples[i] = sample(i + 4);
   setHomeTemp(0); // 初始化主页大数字槽位
@@ -265,10 +272,23 @@ static void appDlgResult(const Item *it, int choice)
 static void appChanged(const Item *it)
 {
   // 真机上这一段就够——所有控件同一张脸，不用按 kind 分支：
-  //   if (!it) { reloadAll(); return; }        // 整批复位 / 冷启动恢复收尾
+  //   if (!it) { markAllDirty(); return; }     // 整批复位：改动要写回存储
   //   saveSetting(it->user, tact::value(it));  // user 是构造时挂的稳定 key
   (void)it;
+#if TACT_SELFTEST
   g_changes++;
+#endif
+}
+
+// 冷启动批量恢复的收尾（tact::restoreDone → 引擎的 restored 钩子）。
+// 注意它与上面 it == nullptr 的分支不是一回事：那个来自 ERASE/RESET 复位，
+// 要把出厂值写回存储；这里刚把存储里的值装进来，只重读、绝不回写。
+// 从前两者共用 changed(nullptr)，应用根本分不开，只能二选一。
+static void appRestored()
+{
+#if TACT_SELFTEST
+  g_restores++;
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -677,11 +697,14 @@ const TactApp TACT_APP = {
     appSyncDone,
     appDlgResult,
     appChanged,
+    appRestored,
 };
 
 #if TACT_SELFTEST
 // 仅自检固件：提交回调的累计次数（runRadioScript 交叉验证引擎计数器）。
 int tact_demo_changes() { return g_changes; }
+// 仅自检固件：restored() 的次数（SET 段验证批量恢复只报一次、且不回写）。
+int tact_demo_restores() { return g_restores; }
 // 仅自检固件：把几个设置项交给脚本，验证写入门面（tact::setIndex/setOn/setNum）。
 Item *tact_demo_theme() { return g_theme; }
 Item *tact_demo_invert() { return g_invert; }

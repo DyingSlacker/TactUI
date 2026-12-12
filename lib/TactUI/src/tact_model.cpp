@@ -28,13 +28,20 @@ Item *radioGroup(const char *n, Item **sub, const char **labels, int cnt, int de
 Item *radioGroup(const char *n, Item **sub, const char **labels, const int *vals, int cnt,
                  int defIdx)
 {
-  if (!sub || !labels)
+  if (!sub || !labels || cnt < 1)
   {
-    tacti::g_modelFault |= tacti::MF_ACC;
+    tacti::g_modelFault |= tacti::MF_ACCCOUNT;
     return 0;
   }
+  if (cnt > tacti::CAP_ACC_KIDS)
+  {
+    // 先按上限截断再建：从前的顺序是先建 cnt 个再让 newAcc 截，
+    // 多出来的项白占项池与叶子表，还挂在叶子表里没人管。
+    tacti::g_modelFault |= tacti::MF_ACCCOUNT;
+    cnt = tacti::CAP_ACC_KIDS;
+  }
   if (defIdx < 0 || defIdx >= cnt)
-    defIdx = cnt > 0 ? 0 : -1; // -1/越界：落到第一项（单选组不允许空）
+    defIdx = 0; // 越界/负数：落到第一项（单选组不允许空）
   for (int i = 0; i < cnt; i++)
   {
     sub[i] = tacti::newRadio(labels[i], i == defIdx);
@@ -59,15 +66,25 @@ bool setOnQuiet(Item *it, bool on) { return tacti::setOn(it, on, false); }
 bool setNumQuiet(Item *it, int v) { return tacti::setNum(it, v, false); }
 bool setOptQuiet(Item *it, int i) { return tacti::setOpt(it, i, false); }
 bool setIndexQuiet(Item *g, int i) { return tacti::setIndex(g, i, false); }
-void restoreDone() { tacti::commit(0); }
+// 批量恢复收尾：发的是 restored() 而不是 changed(nullptr)。
+// 应用在 restored() 里只“重读”，在 changed(nullptr) 里是“复位，要写回存储”。
+void restoreDone() { tacti::notifyRestored(); }
 int getIndex(const Item *g) { return tacti::accSel(g); }
 int value(const Item *it) { return tacti::itemValue(it); }
 bool setValue(Item *it, int v) { return tacti::itemSetValue(it, v, true); }
 bool setValueQuiet(Item *it, int v) { return tacti::itemSetValue(it, v, false); }
-int put(Item **arr, int n, Item *it)
+int put(Item **arr, int n, int cap, Item *it)
 {
   if (!arr || !it)
     return n;
+  // 放不下就一个都不放：半放会让数组里出现“父项没有子项”的残局，
+  // 展开时按 kidIdx 找不到行，比少一行更难查。原样返回 n，调用方按缺行处理。
+  const int need = 1 + (it->kind == K_ACC ? it->subCount : 0);
+  if (n < 0 || n + need > cap)
+  {
+    tacti::g_modelFault |= tacti::MF_PUT;
+    return n;
+  }
   arr[n++] = it;
   // 只有展开组的子项在数组里与父项相邻；普通组的子项活在另一层，不能照抄。
   if (it->kind == K_ACC)

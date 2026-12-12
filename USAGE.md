@@ -210,11 +210,18 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
    `text(m.n, x+14+on, y+4+on, 1, 1)` 本来就没有这一层）。
 
 **容量**（静态分配）：根图标 `ROOT_COUNT` = 8（两屏 × 4）、菜单项池 56（实 48，
-`sizeof(Item)` = 108 B，其中 `vals`/`user` 各 4 B）、
+`sizeof(Item)` = 104 B，其中 `vals`/`user` 各 4 B）、
 叶子 44（实 37）、开关弹簧 32（实 30）、通用弹簧 96（实注册 93，留 3）、嵌套 4 层、
-展开组子项 5。超限**不再静默**：构造器与 `addLeaf()` 溢出时置 `MF_*` 故障位，
-`tact::modelFault()` 非 0 就说明这棵菜单树已经和代码意图不一致了——以前是
-“返回最后一个槽”，表现为两项共用一个值、切一个开关别的一起动。扩菜单前先跑
+展开组子项 5。超限**不再静默**：构造器、`addLeaf()`、`put()` 溢出时置 `MF_*`，
+`tact::modelFault()` 非 0 就说明这棵菜单树已经和代码意图不一致了。
+
+故障位：`1` 项池满 / `2` 叶子表满 / `4` 开关弹簧池满 / `8` 展开组构造非法 /
+`16` 选项超 3 项 / `32` 展开组混用（check + radio）/ `64` `put()` 容量不足。
+
+关键是溢出的**兜底不再踩别人**：项池满时后续项落到一个独立的垃圾桶槽（从前复用
+池内最后一槽，调用方接着写 `v/on`，等于把最后一个合法项的值改成了溢出项的值——
+屏上是“某个设置自己变了”，断电重启又好了）；开关弹簧池满时用两根备用弹簧（从前
+指向池内最后一槽，赋值会把那个开关的动画清零）。扩菜单前先跑
 `native-check/entry_count.exe` 实测，再回填 `CAP_*` 与四个 `static_assert`。
 
 ## 5. 内容接缝（`TactApp`）
@@ -278,14 +285,16 @@ demo 的 `appChanged` 只累加计数：`runRadioScript` 里整段只有两次�
 
 ### 写回：程序改值走同一个出口
 
-只有“读”是不够的——设置只有一份真相，读写必须对称。用户按键走 `commit()`，
-程序改值走 `tact::setOn / setNum / setOpt / setIndex`，**模型变更是同一份**：
-单选互斥都调 `selectRadio()`、数值都夹到 `0..100`、判重规则一致。因此“程序设”
-和“用户点”的动画、回调次数完全相同（不会出现“程序设的值不动画、用户点的才动”）。
+只有“读”是不够的——设置只有一份真相，读写必须对称。**修改模型只有一个入口**：
+`tact::setOn / setNum / setOpt / setIndex / setValue`（内核侧同名函数），而按键处理
+内部也调它们——列表开关、图标页开关、数值面板、选项滚轮、时间两段全都是
+`setXxx(..., true)`，不再各写一遍 `it->on = ...; commit(it);`。于是判重、夹范围、
+回调次数只有一份实现：在 `setOn` 里加的任何不变式，用户按键不会从旁边绕过去。
+“程序设”和“用户点”的动画、回调次数因此完全相同。
 
 | 需求 | 用法 |
 | --- | --- |
-| 从 NVS 恢复设置 | 逐项 `setXxxQuiet()` 静默写入（不回调），最后 `restoreDone()` 只发一次 `changed(nullptr)` |
+| 从 NVS 恢复设置 | 逐项 `setXxxQuiet()` 静默写入（不回调），最后 `restoreDone()` 发一次 `restored()`（**不是** `changed(nullptr)`） |
 | 响应外部事件改一项 | `setXxx()`；真的变了才返回 1 并回调一次 |
 | 读当前值 | 直接读 `it->on / it->v / it->i`；单选组用 `tact::getIndex(group)`（-1 = 无选中） |
 
@@ -295,8 +304,12 @@ demo 的 `appChanged` 只累加计数：`runRadioScript` 里整段只有两次�
 tact::setNumQuiet(g_bright, nvs.bright);
 tact::setIndexQuiet(g_theme, nvs.theme);
 tact::setOnQuiet(g_invert, nvs.invert);
-tact::restoreDone();   // 一次 changed(nullptr)：应用重读全部设置
+tact::restoreDone();   // 一次 restored()：只重读，不要回写存储
 ```
+
+`restored()` 与 `changed(nullptr)` 是**两个钩子**，别混：后者来自 `resetAll()`
+（ERASE / 长按 RESET），应用该把出厂值写回存储；前者是刚把存储里的值装进来，
+**绝不能回写**。合成一个信号时只能二选一——复位不落盘，或每次开机擦一次 flash。
 
 **不要**把 NVS 的值当构造参数传给 `num()/sw()`：那样 `defv`（复位值）会一起变成
 存的值，ERASE 会把“上次存的值”当“出厂值”复位回去，复位语义直接坏掉。
@@ -352,6 +365,10 @@ int n = 0;
 n = tact::put(g_sub, n, bright);   // 普通行占 1 格
 n = tact::put(g_sub, n, theme);    // 父项 + 3 个子项，一次摆好
 ```
+
+传**数组**时走模板重载，容量由编译器算出来（`g_sub[7]` 就是 7 格）；放不下时
+一个都不写、置 `MF_PUT`，不会越界写相邻静态数组。传裸指针（堆上的动态数组）
+要自己给容量：`put(arr, n, cap, it)`。
 
 **应用骨架**：
 
@@ -477,7 +494,7 @@ for (;;) {
 | 小组件脚本 `runWidgetScript()` | `WSEG` / `WALL` / `WIDGET` | 多屏翻页（临时切 4 屏） |
 | toast 图标脚本 `runToastIconScript()` | `TSEG` / `TALL` / `TOAST` | 四种图标 + 外部通知路径 |
 | 对话框脚本 `runDialogScript()` | `DSEG` / `DALL` / `DIALOG` | 四种对话框变体 |
-| 单选组脚本 `runRadioScript()` | `RSEG` / `RALL` / `RADIO` / `SET` | DISPLAY → THEME：展开、选中态从 LIGHT 搬到 DARK 再搬回、重复按同一项不回调、BACK 收起；`onsBad` 要求组内选中项数逐帧恒为 1（互斥），`cb` 必须是 `1,2,2`（两次真实变化各回调一次、第三次不回调），`app` 是应用侧计数，必须同为 2；收尾另跑写入门面（`SET`）：`setValue` 按语义值选（真变化返回 1、重复设同值返回 0）、`setOn/setNum` 各回调一次、两个 `Quiet` 不回调、`restoreDone()` 只报一次（`cb` 必须 `2→5→6`）；`v` 要求组值与子项值相等（`10,10`）且开关/数值同源（`0,55`），`setValue(x, value(x))` 必须全部返回 0（自反），表里没有的值被拒绝，`fault` 必须为 0 |
+| 单选组脚本 `runRadioScript()` | `RSEG` / `RALL` / `RADIO` / `SET` | DISPLAY → THEME：展开、选中态从 LIGHT 搬到 DARK 再搬回、重复按同一项不回调、BACK 收起；`onsBad` 要求组内选中项数逐帧恒为 1（互斥），`cb` 必须是 `1,2,2`（两次真实变化各回调一次、第三次不回调），`app` 是应用侧计数，必须同为 2；收尾另跑写入门面（`SET`）：`setValue` 按语义值选（真变化返回 1、重复设同值返回 0）、`setOn/setNum` 各回调一次、两个 `Quiet` 不回调、`restoreDone()` **不产生 `changed`**（`cb` 必须 `2→5→5`）且 `restored()` 恰好一次（`r=1`）；`v` 要求组值与子项值相等（`10,10`）且开关/数值同源（`0,55`），`setValue(x, value(x))` 必须全部返回 0（自反），表里没有的值被拒绝，`fault` 必须为 0。最后一段 `FAULT` 验证兜底路径：`put` 放不下时一个不写（`put=1`）、项池溢出不再改最后一个合法项（`items=1,keep=1`）、弹簧池溢出后 `a/b` 仍是两根不同弹簧（`spring=1,two=1`），`fault` 必须是 `69`（=1+4+64） |
 | 展开组脚本 `runAccScript()` | `ASEG` / `AALL` / `ACC` | SOUND → ALERTS：展开、逐行长出、复选切换、BACK 收起；`A_COLLAPSE` 段锁住收起动画，`closeFrames` 要求子项行高有中间过程（一帧闪没会判 FAIL）；`A_NOTITLE` 段在展开态按 UP，`parentHits` 必须为 0（光标回不到标题行）；`lag` 必须为 0（子项已长出一成而相机还没动 = 两段式）；`spread` 必须为 0（五根行高逐帧全等，把逐行错开加回来就会涨到几十上百） |
 
 当前基线与比对规则见 [README.md](README.md)“像素等价比对自检”，每次基线变更的

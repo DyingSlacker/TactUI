@@ -37,6 +37,7 @@ void tact_demo_widgets(int n);
 void tact_demo_toast(int icon);
 void tact_demo_dialog(int kind);
 int tact_demo_changes();
+int tact_demo_restores();
 tact::Item *tact_demo_theme();
 tact::Item *tact_demo_invert();
 tact::Item *tact_demo_bright();
@@ -638,9 +639,9 @@ static void runRadioScript()
   const bool q2 = tact::setOnQuiet(inv, false);
   tact_selftest_radio(st2);
   const int cbQuiet = st2[2]; // 必须仍是 cbBase + 3
-  tact::restoreDone();        // 整批恢复收尾：只报一次 it = nullptr
+  tact::restoreDone();        // 整批恢复收尾：走 restored() 钩子，不是 changed(0)
   tact_selftest_radio(st2);
-  const int cbDone = st2[2]; // 必须 = cbQuiet + 1
+  const int cbDone = st2[2]; // 必须 = cbQuiet：恢复不该再产生一次“变化”
   const int selEnd = tact::getIndex(th);
   const int fault = tact_selftest_model();
 
@@ -653,15 +654,62 @@ static void runRadioScript()
                   !tact::setValue(inv, vInv); // 自反：一个都不许变
   const bool w6 = !tact::setValue(th, 99); // 值不在表里：拒绝，且不回调
 
-  // app 侧计数：2（脚本）+ w1 + w3 + w4 + restoreDone = 6
+  // restored() 必须恰好一次：批量恢复的收尾是独立信号，不能混进 changed 计数。
+  const int rDone = tacti::tact_demo_restores();
+  // app 侧计数：2（脚本）+ w1 + w3 + w4 = 5；restoreDone 不再进 changed。
   const bool wok = w1 && !w2 && w3 && w4 && q1 && q2 &&
-                   cbQuiet == cbBase + 3 && cbDone == cbQuiet + 1 &&
+                   cbQuiet == cbBase + 3 && cbDone == cbQuiet && rDone == 1 &&
                    selEnd == 0 && fault == 0 &&
                    vSel == 10 && vKid == 10 && vInv == 0 && vBr == 55 && w5 && w6 &&
-                   tacti::tact_demo_changes() == 6;
-  Serial.printf("SET:%s(w=%d,%d,%d,%d,q=%d,%d,cb=%d,%d,%d,sel=%d,v=%d,%d,%d,%d,fault=%d,app=%d)\r\n",
-                wok ? "OK" : "FAIL", w1, w2, w3, w4, q1, q2, cbBase, cbQuiet, cbDone,
+                   tacti::tact_demo_changes() == 5;
+  Serial.printf("SET:%s(w=%d,%d,%d,%d,q=%d,%d,cb=%d,%d,%d,r=%d,sel=%d,v=%d,%d,%d,%d,fault=%d,app=%d)\r\n",
+                wok ? "OK" : "FAIL", w1, w2, w3, w4, q1, q2, cbBase, cbQuiet, cbDone, rDone,
                 selEnd, vSel, vKid, vInv, vBr, fault, tacti::tact_demo_changes());
+}
+
+// 兜底路径：几处容量溢出从前是“静默踩坏已有项”，这里直接证明它们只留下故障位。
+// 跑在全部像素脚本之后，不影响任何哈希；跑完就进 for(;;)，没人再读这些临时项。
+static void runFaultScript()
+{
+  tact::Item *th = tacti::tact_demo_theme();
+  tact::Item *br = tacti::tact_demo_bright();
+  const int brightBefore = br->v;
+  const int themeOn = tact::getIndex(th);
+
+  // 1) put 放不下：THEME + 3 子项要 4 格，只给 2 格。必须一个都不写 + 置 MF_PUT。
+  tact::Item *tiny[2] = {0, 0};
+  const int ntiny = tact::put(tiny, 0, th);
+  const bool putBlocked = ntiny == 0 && tiny[0] == 0 && (tact::modelFault() & 64) != 0;
+
+  // 2) 菜单项池溢出：一路建到池满再继续。从前第 57 项会拿到池内最后一槽，
+  //    把第 56 项的值改成自己的 —— 也就是“某个设置自己变了”。现在必须不碰它。
+  tact::Item *lastLegit = 0;
+  int lastLegitV = 0;
+  for (int i = 0; i < 60; i++)
+  {
+    tact::Item *it = tact::num("OVERFLOW", 7 + i);
+    if (!(tact::modelFault() & 1))
+    {
+      lastLegit = it;
+      lastLegitV = 7 + i;
+    }
+  }
+  const bool itemsFlag = (tact::modelFault() & 1) != 0;
+  const bool keptLast = lastLegit && lastLegit->v == lastLegitV;
+  const bool keptLive = br->v == brightBefore && tact::getIndex(th) == themeOn;
+
+  // 3) 开关弹簧池溢出：再建 4 个开关（池 32、已用 30）→ 后两个落备用弹簧。
+  //    a/b 必须仍是两根不同的弹簧，否则前导/跟随的相位差没了，动画变硬切。
+  tact::Item *sw[4];
+  for (int i = 0; i < 4; i++)
+    sw[i] = tact::sw("SW", false);
+  const bool springFlag = (tact::modelFault() & 4) != 0;
+  const bool twoSprings = sw[0]->a != sw[0]->b && sw[3]->a != sw[3]->b;
+
+  const bool ok = putBlocked && itemsFlag && keptLast && keptLive && springFlag && twoSprings;
+  Serial.printf("FAULT:%s(put=%d,items=%d,spring=%d,keep=%d,keepAll=%d,two=%d,fault=%d)\r\n",
+                ok ? "OK" : "FAIL", putBlocked, itemsFlag, springFlag, keptLast, keptLive,
+                twoSprings, tact::modelFault());
 }
 
 static void runSelftest()
@@ -767,6 +815,7 @@ static void runSelftest()
   runDialogScript();
   runAccScript();
   runRadioScript();
+  runFaultScript();
   for (;;) vTaskDelay(1);
 }
 } // namespace

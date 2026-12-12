@@ -119,8 +119,12 @@ void step(int dir)
   {
     Item *it = cur();
     const int m = seg ? 60 : 24;
-    it->time[seg] = (it->time[seg] - dir + m) % m;
-    commit(it);
+    const int nv = (it->time[seg] - dir + m) % m;
+    // 走写入门面：与 tact::setValue(K_TIME) 共用同一份 setTime()。
+    if (seg)
+      setTime(it, it->time[0], nv, true);
+    else
+      setTime(it, nv, it->time[1], true);
     // 反馈落在卡片内的数字上（数字轻弹），不再抖动外框四边。
     timeDigit.v += dir * 34.f;
   }
@@ -175,12 +179,14 @@ void step(int dir)
       wheel.v += dir * 5;
       return;
     }
-    it->i = n;
-    commit(it);
+    // 走写入门面：越界/判重/回调与 tact::setOpt 同一份实现。
+    setOpt(it, n, true);
   }
   else if (screen == SC_PANEL)
   {
     Item *it = cur();
+    // ±5 步进和 0..100 范围是面板的手感；写模型仍交给 setNum，判重与回调
+    // 只有一份实现（从前这里另抄了一遍 clampi，两处范围一旦不同就会打架）。
     const int n = clampi(it->v - dir * 5, 0, 100);
     if (n == it->v)
     {
@@ -189,8 +195,7 @@ void step(int dir)
     }
     setDigits(n, n > it->v ? 1 : -1);
     grip.v += 22;
-    it->v = n;
-    commit(it);
+    setNum(it, n, true);
   }
   else if (screen == SC_HOME)
     nudge.v += dir * 80;
@@ -235,11 +240,11 @@ static void confirm()
       sleepNow();
     else
     {
-      c->on = !c->on;
+      const bool nv = !c->on;
       since = 0;
       hop.v += 60;
-      say(msg2(c->n, c->on ? " ON" : " OFF"));
-      commit(c);
+      say(msg2(c->n, nv ? " ON" : " OFF"));
+      setOn(c, nv, true);
     }
   }
   else if (screen == SC_PANEL)
@@ -346,11 +351,12 @@ static void confirm()
     }
     else if (it->kind == K_SWITCH || it->kind == K_CHECK)
     {
-      it->on = !it->on;
+      const bool nv = !it->on;
       // 复选行安静切换（参考稿：chk 行不弹提示），只有单独存在的开关才报状态。
       if (!it->kidOf)
-        say(msg2(it->n, it->on ? " ON" : " OFF"));
-      commit(it);
+        say(msg2(it->n, nv ? " ON" : " OFF"));
+      // 走写入门面：与 tact::setOn 共用同一份判重与回调。
+      setOn(it, nv, true);
     }
     else if (it->kind == K_RADIO)
     {

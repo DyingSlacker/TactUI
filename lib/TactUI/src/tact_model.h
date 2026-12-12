@@ -67,7 +67,7 @@ struct Item
   bool on = false;
   tacti::Spring *a = 0, *b = 0;
   const char *opts[3] = {0, 0, 0};
-  int optc = 0, i = 0, defi = 0;
+  int optc = 0, i = 0; // i 是当前选项下标；构造值恒为 0（选项无初值参数）
   int time[2] = {0, 0};
   int deftime[2] = {0, 0}; // K_TIME 的默认时分，resetAll 据此复位
   Item **sub = 0;
@@ -106,6 +106,8 @@ Item *radioGroup(const char *n, Item **sub, const char **labels, const int *vals
                  int defIdx);
 // 单选组：一次建好 cnt 个 radio + 父项，并自动把子项登记进叶子表（不会忘 leaf）。
 // sub 是调用方提供的 cnt 元素数组；labels 是各项文字；defIdx 是默认选中项（0 起）。
+// cnt 必须在 1..CAP_ACC_KIDS（当前 5）之内：超了不会建出半个组，而是置
+// MF_ACCCOUNT 并夹到上限——先建满再截断会白占项池和叶子表。
 // 注意：**子项仍要按展开组约定紧跟父项放进 items 数组**——展开组的行模型按
 // 数组相邻定位（父项下标 +1 起），这条约束无法在构造器里代管。
 Item *radioGroup(const char *n, Item **sub, const char **labels, int cnt, int defIdx);
@@ -119,8 +121,16 @@ void leaf(Item *it);
 //   n = tact::put(g_sub, n, bright);
 //   n = tact::put(g_sub, n, theme);   // 父项 + 3 个子项，一次摆好
 // “子项必须紧跟父项”这条布局约束从此由这里代管，应用侧不用再手抄循环。
-// 目标数组必须留够 (1 + 子项数) 格，这里不做越界检查。
-int put(Item **arr, int n, Item *it);
+//
+// 传**数组**时走下面的模板：容量由编译器算出来，放不下就置 MF_PUT 并原样返回 n，
+// 不会越界写相邻静态数组（demo 的 g_displaySub[7] 恰好 7 格，多一行从前就是
+// 静默写坏隔壁数组）。传裸指针（堆上的动态数组）走四参版本，必须自己给 cap。
+int put(Item **arr, int n, int cap, Item *it);
+template <int N>
+inline int put(Item *(&arr)[N], int n, Item *it)
+{
+  return put(arr, n, N, it);
+}
 
 // ---------------------------------------------------------------------------
 // 写入门面：程序改值。
@@ -130,13 +140,16 @@ int put(Item **arr, int n, Item *it);
 // 参数传给 num()/sw()，而那同时会把 defv（复位值）一起污染，ERASE 会把
 // “上次存的值”当“出厂值”复位回去。
 //
-// 这些函数与用户按键**走同一条模型变更路径**（单选互斥用 selectRadio()、数值
-// 夹到 0..100），所以动画、回调、判重规则完全一致。返回 true = 值真的变了
-// （已回调）；类型不符 / 越界 / 值没变返回 false。
+// 这几个是**修改模型的唯一入口**：按键处理（confirm、数值面板、选项滚轮、时间页、
+// 图标页开关）内部也调它们，所以判重、夹范围、回调次数只有一份实现——在 setOn 里
+// 加的任何不变式，用户按键不会绕过去。返回 true = 值真的变了（已回调）；
+// 类型不符 / 越界 / 值没变返回 false。
 //
 // Quiet 变体只改模型、**不回调**，供冷启动批量恢复：逐项静默写入，最后调一次
-// restoreDone()，它发出的是一次“整批变化”（it = nullptr，与 resetAll 同语义），
-// 应用只需实现一条“全量重读”的分支，也不会触发 N 次 NVS 擦写。
+// restoreDone()。restoreDone 走的是 restored() 钩子（不是 changed(nullptr)）：
+// 两者都是“全部设置都变了”，但 resetAll 要求把出厂值写回存储，而恢复刚把存储
+// 里的值装进来、绝不能回写。分开之后，应用不会把开机变成一次 flash 擦写。
+// 同样不会触发 N 次落盘。
 bool setOn(Item *it, bool on);
 bool setNum(Item *it, int v);
 bool setOpt(Item *it, int i);      // K_OPTS 的选项下标
@@ -152,7 +165,9 @@ void restoreDone();
 //
 //   value(it)         开关/复选 → 0/1；单选子项 → 它的语义值；
 //                     单选组 → 当前选中项的值；数值 → v；选项 → 下标；
-//                     时间 → 小时*60+分钟；复选组 → 已勾数量。
+//                     时间 → 小时*60+分钟（0..1439）；复选组 → 已勾数量。
+//                     注意复选组读的是“几项被勾”，和子项的 0/1 不是同一层含义，
+//                     而单选组读的是“选中项的值”：两者都是为落盘服务的派生读。
 //   setValue(it, v)   单选**组**按语义值选（表里没有就返回 false，不猜）；
 //                     单选**子项** v != 0 即选中；其余按上面的规则写回。
 //                     返回 true = 值真的变了（已回调）。
@@ -168,8 +183,9 @@ bool setValueQuiet(Item *it, int v);
 // 单选组当前选中下标（0 起），-1 = 未选中。等价于引擎内部的 accSel()。
 int getIndex(const Item *group);
 // 模型构造期的容量/一致性故障位，0 = 正常。在 tact_ui_init() 之后读一次：
-// 菜单项池满 / 叶子表满 / 开关弹簧池满 / 展开组超限或混用 / 选项超 3 项
-// 都会置位。非 0 说明这份菜单树已经和代码意图不一致了（构造器会静默兜底）。
+// 菜单项池满 1 / 叶子表满 2 / 开关弹簧池满 4 / 展开组构造非法 8 / 选项超 3 项 16 /
+// 展开组混用 32 / put 容量不足 64。非 0 说明这份菜单树已经和代码意图不一致了
+// （构造器会兜底，但兜底的代价是“某一项共用别人的槽”或“某一行永远不出现”）。
 int modelFault();
 
 } // namespace tact
