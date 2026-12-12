@@ -412,7 +412,9 @@ static void runAccScript()
   seg("A_KID");
   tap(TACT_OK); wait(30);   // 复选切换：不弹 toast，计数 2/5 -> 1/5
   seg("A_TOGGLE");
-  tap(TACT_BACK); wait(40); // 收起：光标回父行、子项行高归零
+  tap(TACT_BACK);           // 收起：光标回父行，子项行高缩回 0，再滚回原位
+  seg("A_COLLAPSE");
+  wait(46);
   seg("A_CLOSE");
   tap(TACT_BACK); wait(40); // 退出列表
   seg("A_OUT");
@@ -423,6 +425,9 @@ static void runAccScript()
   const float dt = 1.0f / 60.0f;
   int ei = 0, si = 0;
   int openSeen = 0, kidFrames = 0, maxProg = 0, onsAtOpen = -1, onsAfter = -1;
+  // 收起动画的证据：g_accOpen 已清零、但子项行高还在途中。只有真在缩才会 >0；
+  // 旧版“BACK 一帧闪没”这里是 0。
+  int closeFrames = 0;
   const char *segName = "A_BOOT";
   const int frames = t + 40;
   for (int f = 0; f < frames; f++)
@@ -452,6 +457,8 @@ static void runAccScript()
           onsAtOpen = st[4];
         onsAfter = st[4];
       }
+      if (!st[0] && st[1] > 20)
+        closeFrames++;
       if (st[2])
         kidFrames++;
       if (st[1] > maxProg)
@@ -466,10 +473,12 @@ static void runAccScript()
   }
   Serial.printf("ASEG:%s:%08X\r\n", segName, (unsigned int)segH);
   Serial.printf("AALL:%08X\r\n", (unsigned int)aall);
-  // 路径证据：组真的展开过、子项长到满行、光标进过子项、切换把 2/5 变成 1/5。
-  const bool ok = openSeen && maxProg > 900 && kidFrames > 20 && onsAtOpen == 2 && onsAfter == 1;
-  Serial.printf("ACC:%s(open=%d,maxProg=%d,kidFrames=%d,ons=%d->%d)\r\n",
-                ok ? "OK" : "FAIL", openSeen, maxProg, kidFrames, onsAtOpen, onsAfter);
+  // 路径证据：组真的展开过、子项长到满行、光标进过子项、切换把 2/5 变成 1/5、
+  // 收起是缩回去的（子项行高有中间过程，不是一帧消失）。
+  const bool ok = openSeen && maxProg > 900 && kidFrames > 20 && onsAtOpen == 2 &&
+                  onsAfter == 1 && closeFrames >= 4;
+  Serial.printf("ACC:%s(open=%d,maxProg=%d,kidFrames=%d,ons=%d->%d,closeFrames=%d)\r\n",
+                ok ? "OK" : "FAIL", openSeen, maxProg, kidFrames, onsAtOpen, onsAfter, closeFrames);
 }
 
 static void runSelftest()

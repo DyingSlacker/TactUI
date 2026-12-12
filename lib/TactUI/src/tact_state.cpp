@@ -11,6 +11,7 @@ namespace tacti {
 const float FAST = .18f, MOVE = .26f, SLOW = .40f;
 const float POP = .55f, BOUNCY = .68f, SOFT = .76f;
 const float SCROLL_RESP = .28f, SCROLL_DAMP = .55f;
+const float GLIDE_RESP = .36f, GLIDE_DAMP = .76f;
 const int SHADOW = 2;
 const float BOUNCE = TACT_BOUNCE;
 
@@ -44,6 +45,7 @@ Spring dimS(0, .30f, 1.f);
 Spring accScroll(0, .30f, .76f);
 // 相机滑行标志（见 tact_internal.h）：布局跳变期间临时换成近临界阻尼。
 bool camGlide = false;
+bool accClosing = false;
 Item *g_accOpen = 0;
 
 Slot slots[3];

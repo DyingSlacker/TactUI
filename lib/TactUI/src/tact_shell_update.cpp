@@ -89,9 +89,18 @@ static void updateFocusTarget(Item *it, bool plain)
   {
     const float prevCam = lvl().cam.t;
     // 展开组会把下方行整体推下去，滚动目标必须用累计行高，不能再用 sel*16。
-    if (g_accOpen)
+    // 开合途中另有两条限制（都是为了让光标和它高亮的那一行黏在一起）：
+    //  · 开：子项先长出来，父行置顶留到长完再滚。两件事同时做的话，相机要上移
+    //    两行（32px）而光标只下移一行（16px），十几帧里光标离开自己那行，
+    //    白卡下沿正好把还没长到位的字切成两半。
+    //  · 合：子项先缩回父行，缩完再让列表回到原来的滚动位置，否则一边缩一边
+    //    整屏下滑，看着像整块复选框被“扫”出屏幕。
+    const bool accFly = g_accOpen ? accProg(g_accOpen) < .97f : accClosing;
+    if (accClosing && accMaxH() < .02f)
+      accClosing = false; // 缩完了，下一帧开始把列表滚回原位
+    if (g_accOpen && !accFly)
     {
-      // 展开时父行滚到顶，子项占满其余高度（参考稿：L.cam.t = yOf(grp)）。
+      // 展开完：父行滚到顶，子项占满其余高度（参考稿：L.cam.t = yOf(grp)）。
       // 否则 5 个子项会直接排出屏外，屏上只剩一行半。
       int gi = 0;
       for (int i = 0; i < lvl().count; i++)
@@ -102,7 +111,7 @@ static void updateFocusTarget(Item *it, bool plain)
         }
       lvl().cam.t = rowYT(lvl(), gi);
     }
-    else
+    else if (!accFly)
     {
       const float top = rowYT(lvl(), lvl().sel);
       if (top < lvl().cam.t)
@@ -110,9 +119,13 @@ static void updateFocusTarget(Item *it, bool plain)
       if (top + 16.f > lvl().cam.t + 64.f)
         lvl().cam.t = top - 48.f;
     }
-    // 行数不足一屏时不能滚出空白（参考稿最后一步 clamp）。
-    const float total = rowYT(lvl(), lvl().count);
-    lvl().cam.t = clampf(lvl().cam.t, 0.f, max(0.f, total - 64.f));
+    // 行数不足一屏时不能滚出空白（参考稿最后一步 clamp）。开合途中跳过：
+    // 那时布局在跳变，clamp 会把 cam.t 夹着一点点往上爬，整屏像在追布局。
+    if (!accFly)
+    {
+      const float total = rowYT(lvl(), lvl().count);
+      lvl().cam.t = clampf(lvl().cam.t, 0.f, max(0.f, total - 64.f));
+    }
     // 相机目标一次跳超过一格，只可能是展开组开合（整段布局跳变）。
     // 这属于“整屏换位”，用列表滚动的 .28/.55 会冲过头 3~4px 再晃四十多帧，
     // 肉眼就是“整页在抖”。改用参考稿的近临界阻尼 .36/.76 一次滑到位。
@@ -122,14 +135,21 @@ static void updateFocusTarget(Item *it, bool plain)
     // 会被 .55 阻尼再推过头 0.7px、多晃十几帧。
     if (camGlide && lvl().cam.x == lvl().cam.t && lvl().cam.v == 0.f)
       camGlide = false;
-    lvl().cam.response = camGlide ? .36f : SCROLL_RESP;
-    lvl().cam.damping = camGlide ? .76f : SCROLL_DAMP;
+    lvl().cam.response = camGlide ? GLIDE_RESP : SCROLL_RESP;
+    lvl().cam.damping = camGlide ? GLIDE_DAMP : SCROLL_DAMP;
   }
   const PageDesc &pg = PAGES[screen];
   R target = pg.anchor(it);
   float resp = pg.resp;
   if (expand.x > .05f)
     resp = SLOW;
+  // 相机滑行期间（展开组开合的整屏换位）卡片四边改用与相机完全相同的弹簧
+  // 参数：目标同样是整段位移，动力学一致才会逐帧重合，卡片就黏在自己那一行上。
+  // 用列表的 MOVE/BOUNCY 会快过相机十来像素（白卡领先两行、压住别的行），
+  // 换成“跟着动画行取位”又会落后同样的距离。
+  const bool glide = screen == SC_LIST && camGlide;
+  if (glide)
+    resp = GLIDE_RESP;
 
   // demo 的做法：浮窗卡片就是光标框本身。弹出时把光标四边的目标设成卡片矩形，
   // 关闭时目标回到原光标，四边弹簧自然带回与对话框一致的回弹，且不会有第二张卡。
@@ -182,10 +202,12 @@ static void updateFocusTarget(Item *it, bool plain)
   }
   // demo：浮窗期间四边同速，不启用 lead 的快慢差，否则横向一边拖后腿、
   // 看起来横向比纵向慢一截。只有普通光标移动才用 lead 做“带头/拖尾”。
-  const bool uniform = plain || floatActive();
+  const bool uniform = plain || floatActive() || glide;
   // 浮窗展开期间上下边用临界阻尼：加载框(35px)变 toast(19px)时不会过冲
   // 来回抖两下；关闭阶段恢复 BOUNCY，回到原光标时仍保留回弹。
-  const Dock d = {next[0], next[1], next[2], next[3], resp, floatOpen() ? 1.f : BOUNCY, uniform};
+  // 滑行期间四边同用 GLIDE_DAMP（= 相机的阻尼），上下左右一起平移到新位置。
+  const Dock d = {next[0], next[1], next[2], next[3], resp,
+                  glide ? GLIDE_DAMP : (floatOpen() ? 1.f : BOUNCY), uniform};
   card.dockTo(d);
 }
 
@@ -323,6 +345,9 @@ static void updateFeedback(bool plain)
       accScroll.t = j - 2.f;
     accScroll.t = clampf(accScroll.t, 0.f, max(0.f, (float)g->subCount - 3.f));
   }
+  else if (!g)
+    // 收起后子窗必须回到第 0 行，否则下一组展开时会接着上一个组的滚动位置。
+    accScroll.t = 0.f;
   // 滚动条：展开时按子项窗口算，收起时按顶层行数（参考稿的 kn / nTop）。
   const int nTop = topCount(lvl());
   const int kn = g ? g->subCount : 0;

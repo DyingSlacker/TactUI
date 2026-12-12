@@ -16,6 +16,11 @@ extern const float POP, BOUNCY, SOFT;
 // 改成 .28 响应 + .55 阻尼，每格越过约 2px 再收回，16px 的步进才有一点弹。
 // CALM 仍由 integrateSprings 强制成临界阻尼，不会在这里额外判断。
 extern const float SCROLL_RESP, SCROLL_DAMP;
+// 展开组开合：相机一次换位两行（32px），列表滚动的 .28/.55 会冲过头三四像素
+// 再晃四十多帧，肉眼就是“整页在抖”，所以换成近临界阻尼一次滑到位。
+// 卡片四边在滑行期间也用这一组参数：目标同为整段位移，动力学一致才会逐帧
+// 重合，光标才黏得住它高亮的那一行。
+extern const float GLIDE_RESP, GLIDE_DAMP;
 extern const int SHADOW;
 
 #ifndef TACT_BOUNCE

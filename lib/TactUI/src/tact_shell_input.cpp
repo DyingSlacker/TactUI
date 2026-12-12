@@ -249,7 +249,10 @@ static void confirm()
           if (lvl().items[i] != it)
             continue;
           g_accOpen = it;
-          accScroll.reset(0.f); // 新组从第 0 行开始，不复用上一个组的滚动位置
+          accClosing = false;
+          // 新组从第 0 行开始：只改目标，让 ks 弹簧自己回零，
+          // 上一个组刚收起时屏上还有残量，硬 reset 会跳一帧。
+          accScroll.t = 0.f;
           int k = i + 1;
           while (k < lvl().count && lvl().items[k]->kidOf != it)
             k++;
@@ -353,7 +356,12 @@ static void goBack()
           break;
         }
       g_accOpen = 0;
-  accScroll.reset(0.f);
+      // 收起只清“逻辑展开态”：子项行高由 accRows 的弹簧自己缩回 0，
+      // 绘制端按行高判断可见性，所以整组是缩回去的，不是一帧闪没。
+      // ks 也只改目标，让子窗滚动和行高一起回到零。
+      // accClosing 让相机等缩完再动（两段式，避免一边缩一边整屏下滑）。
+      accClosing = true;
+      accScroll.t = 0.f;
       return;
     }
     if (g_depth > 1)

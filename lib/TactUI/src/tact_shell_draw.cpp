@@ -73,9 +73,9 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
   for (int i = 0; i < L.count; i++)
   {
     Item *m = L.items[i];
-    // 未展开组的子项：不画、也不占位（高度按 0 计）。
-    if (!rowShown(m, g_accOpen))
-      continue;
+    // 子项的可见性完全由行高决定：展开时从 0 长出，收起时缩回 0 才消失。
+    // 不能按 g_accOpen 判断——BACK 会把 g_accOpen 立刻清零，那样整组子项
+    // 会在一帧里闪没，收起弹簧根本没机会被看到。
     const float k = m->kidOf ? accRows[m->kidIdx].x : 1.f;
     if (m->kidOf && k < .02f)
       continue;
@@ -108,17 +108,25 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
       const int ct = clipTop, cb = clipBottom;
       clipTop = max(ct, max(JR(yy), JR(pb)));
       clipBottom = min(cb, JR(yy + 16.f * k));
+      // 裁剪带只能“随行长高”，早期几帧带子只有几像素高，字会被横切成一条。
+      // 再按行长高做一次抖动淡入（长到 3/4 高度就实心），配合裁剪带就是
+      // 从父行下沿“渗出来”，而不是被刀切出来。收起时同一套值反向淡出。
+      const float fa = clamp01(k * 1.35f);
       place(30, yy + 8, yy / 16.f);
-      text(m->n, x + 14 + on, yy + 4 + on, 1, 1);
+      text(m->n, x + 14 + on, yy + 4 + on, 1, 1, fa);
       place(110, yy + 8, yy / 16.f);
-      drawCheck(m, x + 112, yy + 3, 1.f);
+      drawCheck(m, x + 112, yy + 3, fa);
       clipTop = ct;
       clipBottom = cb;
       continue;
     }
     // 展开组时组外的行退到 40% 密度：视觉焦点只在展开出来的那几行上。
+    // 压暗进度只看 dimS 的动画值，不看 g_accOpen：收起时 g_accOpen 已清零，
+    // 按它判断会让组外行在一帧里从 40% 跳回 100%。父行自己始终不压暗
+    // （收起途中父行已经不是 g_accOpen，所以再用 accProg 兜一层）。
+    const bool groupRow = m == g_accOpen || (m->kind == K_ACC && accProg(m) > .02f);
     const float f = (active ? 1.f - clamp01(e) : 1.f) *
-                    (g_accOpen && m != g_accOpen ? lerpf(1.f, .4f, dimS.x) : 1.f);
+                    (groupRow ? 1.f : lerpf(1.f, .4f, dimS.x));
     place(30, y + 8, y / 16.f);
     text(m->n, x + 6 + on, y + 4 + on, 1, 1, f);
     place(110, y + 8, y / 16.f);
@@ -136,22 +144,26 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
     if (m->kind == K_ACC)
     {
       // 父行右侧：已勾选计数；展开时换成 5 点 "v" + 左侧引导条，收起时是 ">"。
+      // 展开进度 accProg 走弹簧，所以开合途中 "v" 与 ">" 交叉抖动淡入淡出，
+      // 不会在 g_accOpen 翻转的那一帧硬切。
       const char *cnt = accCount(m);
       text(cnt, x + 111 - width(cnt), y + 4, 1, 1, f);
-      if (g_accOpen == m)
+      const float ap = accProg(m);
+      if (ap > .02f)
       {
         static const int8_t chev[5][2] = {{0, 0}, {1, 1}, {2, 2}, {3, 1}, {4, 0}};
         for (int q = 0; q < 5; q++)
-          rect(x + 116 + chev[q][0], y + 6 + chev[q][1], 1, 1, 1, f);
+          rect(x + 116 + chev[q][0], y + 6 + chev[q][1], 1, 1, 1, f * ap);
         float len = 0.f;
         for (int q = 0; q < m->subCount; q++)
           len += accRows[q].x * 16.f;
         const int hl = JR(min(len, 48.f));
         if (hl > 0)
-          rect(x + 5, y + 14, 1, hl, 1, f);
+          rect(x + 5, y + 14, 1, hl, 1, f * ap);
       }
-      else
-        text(">", x + 116 + (active && i == L.sel ? arrow.x * 4.f : 0.f), y + 4, 1, 1, f);
+      if (ap < .98f)
+        text(">", x + 116 + (active && i == L.sel ? arrow.x * 4.f : 0.f), y + 4, 1, 1,
+             f * (1.f - ap));
     }
     if (rv)
       text(rv, x + 121 - width(rv), y + 4, 1, 1, f);
