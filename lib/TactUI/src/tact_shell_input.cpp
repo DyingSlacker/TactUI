@@ -273,6 +273,10 @@ static void confirm()
           // 新组从第 0 行开始：只改目标，让 ks 弹簧自己回零，
           // 上一个组刚收起时屏上还有残量，硬 reset 会跳一帧。
           accScroll.t = 0.f;
+          // 行高则硬清零：kidIdx 指向的是另一批子项，带着上一组的残量起步会让
+          // 五根弹簧起点不同，整组第一帧就有参差，后面的同步就等于白做。
+          for (int q = 0; q < CAP_ACC_KIDS; q++)
+            accRows[q].x = accRows[q].v = 0.f;
           int k = i + 1;
           while (k < lvl().count && lvl().items[k]->kidOf != it)
             k++;

@@ -379,6 +379,9 @@ inline float accProg(const Item *g)
     p = max(p, accRows[i].x);
   return clamp01(p);
 }
+// 卡片位置**不要**跟着动画几何跑：开合途中 cam.x/accScroll.x 本身就在滑，
+// 卡片再套一层弹簧去追，整段开合都在慢慢拖，观感是“光标发飘”。
+// 卡片一律用目标几何（rowYT + cam.t），目标静止，一帧就到位。
 
 inline R focusRect()
 {

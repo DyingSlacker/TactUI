@@ -280,6 +280,8 @@ static R anchorListAt(const Level &L, Item *it)
   // 卡片目标用**目标几何**（rowYT + cam.t）：卡片先到、内容随后跟上，是列表
   // 一贯的手感（参考稿的 hT + cam.t + ks.t 同理）。展开组的相机目标在同一帧
   // 就算成“父行置顶”，所以整组开合看起来是页面滑动与子项长高同一个动作。
+  // 试过开合途中改用动画几何（rowY + cam.x）：卡片目标本身在动，卡片要追一个
+  // 追不上的目标，整段开合都在慢慢滑，读起来是“光标发飘”，比包住字重要得多。
   // 子项再缩进 8px：卡片左边落在 9，和列表里子项文字 x+14 的缩进对上
   // （参考稿的 target[0]=it.kid?9:1）。
   const float row = rowYT(L, L.sel) - L.cam.t + 1.f - (it->kidOf ? accScroll.t * 16.f : 0.f);

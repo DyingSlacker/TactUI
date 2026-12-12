@@ -66,8 +66,10 @@ void place(float ax, float ay, float r)
 
 // 画一层列表。mode：0 = 静止，+1 = 层间滑入的那层，-1 = 滑出的那层。
 // 行位移 = 页面行弹簧（图标页→列表）+ 层间滑动的 dx。
-// 展开组：子项行高由 accRows 驱动从 0 长到 16px，并各自按“行顶～行顶+高度”裁剪，
-// 视觉上是从父行下沿长出来；展开期间组外行按 dimS 压到 40% 密度。
+// 展开组：五根子项行高弹簧同步，整块从 0 长到 16px/行，按“行顶～行顶+高度”裁剪。
+// 因为每行露出同样的高度、行距又正好等于这个高度，五条裁剪带首尾相接——
+// 屏上看到的是一条水平直边把整块内容从父行下沿往下“推”出来，不是逐行参差的阶梯。
+// 展开期间组外行按 dimS 压到 40% 密度。
 static void drawListLevel(const Level &L, int mode, float e, bool active)
 {
   for (int i = 0; i < L.count; i++)
@@ -108,14 +110,14 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
       const int ct = clipTop, cb = clipBottom;
       clipTop = max(ct, max(JR(yy), JR(pb)));
       clipBottom = min(cb, JR(yy + 16.f * k));
-      // 裁剪带只能“随行长高”，早期几帧带子只有几像素高，字会被横切成一条。
-      // 再按行长高做一次抖动淡入（长到 3/4 高度就实心），配合裁剪带就是
-      // 从父行下沿“渗出来”，而不是被刀切出来。收起时同一套值反向淡出。
-      const float fa = clamp01(k * 1.35f);
+      // 揭示只靠裁剪带，内容一律画满（参考稿的 text(m.n, x+14+on, y+4+on, 1, 1)）。
+      // 不做密度淡入：单色屏上的“淡入”就是抖动点阵，开合途中整组字都在闪雪花，
+      // 比被裁掉半截更难读。五根高度弹簧同步（见 updateFeedback），每行露出的
+      // 高度一致，所以整块的揭示边是一条直边，不会一行剩一种半截高度。
       place(30, yy + 8, yy / 16.f);
-      text(m->n, x + 14 + on, yy + 4 + on, 1, 1, fa);
+      text(m->n, x + 14 + on, yy + 4 + on, 1, 1);
       place(110, yy + 8, yy / 16.f);
-      drawCheck(m, x + 112, yy + 3, fa);
+      drawCheck(m, x + 112, yy + 3, 1.f);
       clipTop = ct;
       clipBottom = cb;
       continue;
@@ -144,26 +146,25 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
     if (m->kind == K_ACC)
     {
       // 父行右侧：已勾选计数；展开时换成 5 点 "v" + 左侧引导条，收起时是 ">"。
-      // 展开进度 accProg 走弹簧，所以开合途中 "v" 与 ">" 交叉抖动淡入淡出，
-      // 不会在 g_accOpen 翻转的那一帧硬切。
+      // 三态都在 accProg 跨过半程那一刻硬切，不做密度淡入（参考稿也是 grp 一置位
+      // 直接画 v）：抖动淡入在单色屏上就是一小片雪花，开合途中比硬切脏得多。
       const char *cnt = accCount(m);
       text(cnt, x + 111 - width(cnt), y + 4, 1, 1, f);
-      const float ap = accProg(m);
-      if (ap > .02f)
+      if (accProg(m) > .5f)
       {
         static const int8_t chev[5][2] = {{0, 0}, {1, 1}, {2, 2}, {3, 1}, {4, 0}};
         for (int q = 0; q < 5; q++)
-          rect(x + 116 + chev[q][0], y + 6 + chev[q][1], 1, 1, 1, f * ap);
+          rect(x + 116 + chev[q][0], y + 6 + chev[q][1], 1, 1, 1, f);
+        // 引导条长度由子项行高累计：它天然跟着展开长出来、跟着收起缩回去。
         float len = 0.f;
         for (int q = 0; q < m->subCount; q++)
           len += accRows[q].x * 16.f;
         const int hl = JR(min(len, 48.f));
         if (hl > 0)
-          rect(x + 5, y + 14, 1, hl, 1, f * ap);
+          rect(x + 5, y + 14, 1, hl, 1, f);
       }
-      if (ap < .98f)
-        text(">", x + 116 + (active && i == L.sel ? arrow.x * 4.f : 0.f), y + 4, 1, 1,
-             f * (1.f - ap));
+      else
+        text(">", x + 116 + (active && i == L.sel ? arrow.x * 4.f : 0.f), y + 4, 1, 1, f);
     }
     if (rv)
       text(rv, x + 121 - width(rv), y + 4, 1, 1, f);

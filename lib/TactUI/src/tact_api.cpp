@@ -273,5 +273,20 @@ void tact_selftest_acc(int *o)
   o[5] = (g_accOpen && cur() == g_accOpen) ? 1 : 0;
   // 相机滚动量（0.1px）：与 o[1] 一起用，能证明“页面滚动”和“子项展开”同帧开始。
   o[6] = (int)(clampf(lvl().cam.x, -8.f, 200.f) * 10.f);
+  // 五根子项行高的散布（0.001 精度）：五根共用同一组弹簧参数、同步驱动，恒为 0。
+  // 谁把逐行错开（.32 + j*.04）加回来，这里会立刻涨到几十上百，ACC 判 FAIL。
+  // lo/hi 的初值不能取 0/1：带 .76 阻尼的弹簧会过冲到 1.02，取 1 会把峰值当成下界。
+  o[7] = 0;
+  const int kn = g_accOpen ? g_accOpen->subCount : 0;
+  if (kn > 0)
+  {
+    float lo = 1e9f, hi = -1e9f;
+    for (int i = 0; i < kn; i++)
+    {
+      lo = min(lo, accRows[i].x);
+      hi = max(hi, accRows[i].x);
+    }
+    o[7] = (int)((hi - lo) * 1000.f);
+  }
 }
 #endif

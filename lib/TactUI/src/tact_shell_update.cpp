@@ -136,13 +136,10 @@ static void updateFocusTarget(Item *it, bool plain)
   float resp = pg.resp;
   if (expand.x > .05f)
     resp = SLOW;
-  // 相机滑行期间（展开组开合的整屏换位）卡片四边改用与相机完全相同的弹簧
-  // 参数：目标同样是整段位移，动力学一致才会逐帧重合，卡片就黏在自己那一行上。
-  // 用列表的 MOVE/BOUNCY 会快过相机十来像素（白卡领先两行、压住别的行），
-  // 换成“跟着动画行取位”又会落后同样的距离。
-  const bool glide = screen == SC_LIST && camGlide;
-  if (glide)
-    resp = GLIDE_RESP;
+  // 光标手感与普通列表**完全一致**：相机滑行（camGlide）只换 cam 自己的参数，
+  // 不要牵连卡片四边。曾经在滑行期间把卡片也换成 GLIDE_RESP/GLIDE_DAMP，
+  // 卡片就跟着相机慢慢挪，整段开合都在滑——读起来是“光标发飘”。
+  // 换“跟着动画行取位”同样不行：卡片去追一个本身在动的目标，落后得更明显。
 
   // demo 的做法：浮窗卡片就是光标框本身。弹出时把光标四边的目标设成卡片矩形，
   // 关闭时目标回到原光标，四边弹簧自然带回与对话框一致的回弹，且不会有第二张卡。
@@ -195,12 +192,12 @@ static void updateFocusTarget(Item *it, bool plain)
   }
   // demo：浮窗期间四边同速，不启用 lead 的快慢差，否则横向一边拖后腿、
   // 看起来横向比纵向慢一截。只有普通光标移动才用 lead 做“带头/拖尾”。
-  const bool uniform = plain || floatActive() || glide;
+  const bool uniform = plain || floatActive();
   // 浮窗展开期间上下边用临界阻尼：加载框(35px)变 toast(19px)时不会过冲
   // 来回抖两下；关闭阶段恢复 BOUNCY，回到原光标时仍保留回弹。
   // 滑行期间四边同用 GLIDE_DAMP（= 相机的阻尼），上下左右一起平移到新位置。
   const Dock d = {next[0], next[1], next[2], next[3], resp,
-                  glide ? GLIDE_DAMP : (floatOpen() ? 1.f : BOUNCY), uniform};
+                  floatOpen() ? 1.f : BOUNCY, uniform};
   card.dockTo(d);
 }
 
@@ -317,14 +314,17 @@ static void updateFeedback(bool plain)
   press.damping = press.t ? 1.f : .45f;
   Item *it = cur();
   arrow.t = (screen == SC_LIST && (it->kind == K_GROUP || it->kind == K_ACC)) ? 1.f : 0.f;
-  // 展开组：子项高度按 kidIdx 逐行错开（.32 + j*.04），收起用更快的 .17 且无回弹，
-  // 让文字在光标落回父行之前就让出位置。dimS 与它们同步，组外行退到 40% 密度。
+  // 展开组：五根子项高度弹簧用**同一组参数**，整组就是一个等高块，从父行下沿
+  // 整片抽出来。参考稿是逐行错开（.32 + j*.04），每行进度不同，同一条揭示线在屏上
+  // 变成阶梯，每行留着半截高度不同的字，1bpp 屏上像乱码；同步后揭示边是一条直边。
+  // 收起用更快的 .19 且无回弹，让文字在光标落回父行之前就让出位置。
+  // dimS 与它们同步，组外行退到 40% 密度。
   Item *g = g_accOpen;
   for (int k = 0; k < CAP_ACC_KIDS; k++)
   {
     const bool on = g && k < g->subCount;
     accRows[k].t = on ? 1.f : 0.f;
-    accRows[k].response = on ? .32f + k * .04f : .17f;
+    accRows[k].response = on ? .34f : .19f;
     accRows[k].damping = on ? .76f : 1.f;
   }
   dimS.t = g ? 1.f : 0.f;
