@@ -629,6 +629,32 @@ int itemValue(const Item *it)
   }
 }
 
+bool itemHasValue(const Item *it)
+{
+  if (!it)
+    return false;
+  switch (it->kind)
+  {
+  case K_SWITCH:
+  case K_CHECK:
+  case K_NUM:
+  case K_OPTS:
+  case K_TIME:
+    return true;
+  case K_RADIO:
+    // 组内子项的 value() 是“它是哪个选项”（语义值 10/20/30），不是“它自己的
+    // 状态”：读出来再写回去等于“选中我”，未选中的子项会被真的选中并回调一次。
+    // 所以子项不单独存档，只存组。单独放的单选行没有组，语义退化成开关（0/1）。
+    return it->kidOf == 0;
+  case K_ACC:
+    // 复选组的 value() 只是“勾了几项”（够显示、不够落盘），真正的结果是位图；
+    // 单选组的值就是选中项的值，可以按单值存取。
+    return accRadio(it);
+  default:
+    return false; // 分组/动作/同步/对话框/信息行：按 OK 换层或做事，没有值
+  }
+}
+
 bool itemSetValue(Item *it, int v, bool notify)
 {
   if (!it)

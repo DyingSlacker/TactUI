@@ -82,6 +82,7 @@ bool bitsOf(const Item *g, int i) { return tacti::accBitOf(g, i) != 0; }
 bool setBits(Item *g, int b) { return tacti::setAccBits(g, b, true); }
 bool setBitsQuiet(Item *g, int b) { return tacti::setAccBits(g, b, false); }
 int value(const Item *it) { return tacti::itemValue(it); }
+bool hasValue(const Item *it) { return tacti::itemHasValue(it); }
 bool setValue(Item *it, int v) { return tacti::itemSetValue(it, v, true); }
 bool setValueQuiet(Item *it, int v) { return tacti::itemSetValue(it, v, false); }
 int put(Item **arr, int n, int cap, Item *it)

@@ -563,6 +563,7 @@ bool setTime(Item *it, int h, int m, bool notify);
 // 按 kind 分派到 setOn/setNum/setOpt/setIndex，路径与用户按键完全相同。
 // 单选组按“语义值”定位子项（vals 为空时值就是下标）。
 int itemValue(const Item *it);
+bool itemHasValue(const Item *it); // 有没有可存的单值（见 tact_model.h 的 hasValue）
 bool itemSetValue(Item *it, int v, bool notify);
 // 状态提交点：模型已经改完、屏幕还没重画，全引擎只在这里通知应用。
 // 一次“真正的变化”只调一次（由调用点保证真的变了）；it == 0 表示整批复位
