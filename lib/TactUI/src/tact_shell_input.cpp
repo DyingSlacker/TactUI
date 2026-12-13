@@ -87,7 +87,7 @@ void step(int dir)
       // 想回父行只能按 BACK——它会先收起再送光标。
       int lo = -1;
       for (int i = 0; i < lvl().count; i++)
-        if (lvl().items[i]->kidOf == g_accOpen)
+        if (lvl().items[i] && lvl().items[i]->kidOf == g_accOpen)
         {
           lo = i;
           break;
@@ -101,7 +101,9 @@ void step(int dir)
     else
     {
       // 折叠组的子项不可见：逐格跳过隐藏行，光标不会落到“看不见的行”上。
-      while (n >= 0 && n < lvl().count && !rowShown(lvl().items[n], 0))
+      // 空槽（应用少填一格、init 之前就在这里）也跳过：光标不该停在
+      // 一个解引用就会崩的槽上。
+      while (n >= 0 && n < lvl().count && (!lvl().items[n] || !rowShown(lvl().items[n], 0)))
         n += dir;
       if (n < 0 || n >= lvl().count)
       {
@@ -204,6 +206,8 @@ void step(int dir)
 static void confirm()
 {
   Item *it = cur();
+  if (!it)
+    return; // 空槽（init 已兜底，这里防运行时改坏）按 OK 什么也不做
   if (screen == SC_HOME)
   {
     screen = SC_ICONS;
@@ -289,7 +293,7 @@ static void confirm()
           for (int q = 0; q < CAP_ACC_KIDS; q++)
             accRows[q].x = accRows[q].v = 0.f;
           int k = i + 1;
-          while (k < lvl().count && lvl().items[k]->kidOf != it)
+          while (k < lvl().count && (!lvl().items[k] || lvl().items[k]->kidOf != it))
             k++;
           if (k < lvl().count)
             lvl().sel = k;

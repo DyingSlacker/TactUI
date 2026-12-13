@@ -22,6 +22,14 @@ static Spring g_faultA, g_faultB;
 // 选项表兜底：绘制端会读 opts[0]，空表时挂这张内含空串的静态表。
 // mk() 里就挂上，所以用 tact::item(n, K_OPTS) 绕过 newOpts 也不会空解引用。
 static const char *kEmptyOpts[1] = {""};
+// 空槽兜底项。两类空槽必须用不同的对象：
+//   · g_nullSlot   —— 列表里没填的槽（根表/普通组），fillNulls 填进去；
+//   · g_nullKid[]  —— 展开组子项数组里的空槽，按 kidIdx 一一对应（共享一个会被
+//                     后一个槽的 kidIdx 覆盖，也会被 fillNulls 重置掉 kidOf）。
+// 两者都用 K_ACT/K_CHECK 这类“按了没事”的行，而不是 K_OFF（会睡眠）或
+// K_INFO（会弹空 toast）：空行不做事，是最不容易误导人的表现。
+static Item g_nullSlot;
+static Item g_nullKid[CAP_ACC_KIDS];
 
 Item *mk(const char *n, Kind k)
 {
@@ -59,7 +67,7 @@ Item *newNum(const char *n, int v, int min, int max, int step)
   {
     it->vmin = (int16_t)min;
     it->vmax = (int16_t)max;
-    it->vstep = (uint8_t)step;
+    it->vstep = (int16_t)step; // 与 vmin/vmax 同宽：500 这种合法步长不能再被截成 244
   }
   // 初值夹进域内：否则开机第一帧进度条就顶到边界、面板第一步跳到别的数。
   it->v = it->defv = clampi(v, it->vmin, it->vmax);
@@ -117,6 +125,10 @@ Item *newOpts(const char *n, const char **opts, int cnt)
 Item *newTime(const char *n, int h, int m)
 {
   Item *it = mk(n, K_TIME);
+  // 构造期就夹进合法范围：不夹的话 25:70 会一路画到屏上，resetAll 复位的也是
+  // 这个非法值。setTime 夹、构造不夹是两套规矩，应用会以为哪边都行。
+  h = clampi(h, 0, 23);
+  m = clampi(m, 0, 59);
   it->time[0] = it->deftime[0] = h;
   it->time[1] = it->deftime[1] = m;
   return it;
@@ -124,6 +136,15 @@ Item *newTime(const char *n, int h, int m)
 Item *newGroup(const char *n, Item **sub, int cnt)
 {
   Item *it = mk(n, K_GROUP);
+  // 空表配正数项数 = 进层时遍历空指针数组，第一行就崩。归一成空组：
+  // 屏上是一个按了没反应的分组，配合 MF_ACCCOUNT 能查出来。
+  if (cnt > 0 && !sub)
+  {
+    g_modelFault |= MF_ACCCOUNT;
+    cnt = 0;
+  }
+  if (cnt < 0)
+    cnt = 0;
   it->sub = sub;
   it->subCount = cnt;
   return it;
@@ -136,22 +157,38 @@ Item *newAcc(const char *n, Item **sub, int cnt)
   if (cnt < 0 || cnt > CAP_ACC_KIDS)
     g_modelFault |= MF_ACCCOUNT; // 高度弹簧按 kidIdx 索引，越界会踩到 dimS
   cnt = clampi(cnt, 0, CAP_ACC_KIDS);
+  // 空表配正数项数：subCount 留着正数却让 sub 是空指针，展开时“数得出来、
+  // 一行也没有”，还会让 put() 往数组里塞 cnt 个空指针。归一成空组。
+  if (cnt > 0 && !sub)
+  {
+    g_modelFault |= MF_ACCCOUNT;
+    cnt = 0;
+  }
   it->sub = sub;
   it->subCount = cnt;
+  // 子项数组里可能有空槽（应用漏初始化）。空槽不能留着：accOns/accSel/绘制/
+  // 互斥四条路径都直接解引用 sub[i]，而“嗅首项判单选组”还要读 sub[0]。
+  // 顶成 g_nullKid[k] 并写回数组，让后面所有遍历看到同一份数据。
+  Item *first = 0;
   for (int k = 0; k < cnt; k++)
   {
+    if (!sub[k])
+    {
+      g_modelFault |= MF_ACCCOUNT;
+      g_nullKid[k] = Item();
+      g_nullKid[k].n = "";
+      g_nullKid[k].kind = K_CHECK; // 展开组只接受勾选行，空槽也装成复选行
+      sub[k] = &g_nullKid[k];
+    }
     // 子项只允许两种“有勾选态的行”：复选（K_CHECK）与单选（K_RADIO）。
     // 别的 kind 挂进来没有勾选态可报（accOns/accSel 会恒报 0/空），展开出来
     // 就是几行点了没反应的行；混用 check/radio 还会让“单选互斥”把复选勾清掉。
     // 两种都算“这组构造得不合语义”，构造期就记一笔（同一个故障位）。
-    if (!sub || !sub[k])
-    {
-      g_modelFault |= MF_ACCCOUNT;
-      continue;
-    }
+    if (!first)
+      first = sub[k];
     if (sub[k]->kind != K_CHECK && sub[k]->kind != K_RADIO)
       g_modelFault |= MF_ACCMIX;
-    if (k > 0 && sub[k]->kind != sub[0]->kind)
+    if (k > 0 && sub[k]->kind != first->kind)
       g_modelFault |= MF_ACCMIX;
     sub[k]->kidOf = it;
     sub[k]->kidIdx = (uint8_t)k;
@@ -190,7 +227,7 @@ void selectRadio(Item *it)
     return;
   if (it->kidOf)
     for (int k = 0; k < it->kidOf->subCount; k++)
-      if (it->kidOf->sub[k]->kind == K_RADIO)
+      if (it->kidOf->sub[k] && it->kidOf->sub[k]->kind == K_RADIO)
         it->kidOf->sub[k]->on = false;
   it->on = true;
 }
@@ -225,6 +262,34 @@ static void verifyList(Item **items, int count, int depth)
 void verifyAdjacency()
 {
   verifyList(g_root, ROOT_COUNT, 0);
+}
+
+// 空槽兜底（见 tact_internal.h）。根表和各普通组的子表都填：展开组的子表由
+// newAcc 负责，这里不碰——它的空槽已经被替换成真项，且顺序必须保持“紧跟父项”。
+// 填的是同一个 g_nullSlot（多个空槽共享一行空白），只用它不崩、能读；
+// 它的 kidOf/kidIdx 恒为 0，所以不会被当成某个展开组的子项。
+static void fillNullSlots(Item **items, int count, int depth)
+{
+  if (!items || count <= 0 || depth > LEVEL_MAX)
+    return;
+  for (int i = 0; i < count; i++)
+  {
+    if (!items[i])
+    {
+      g_modelFault |= MF_NULLITEM;
+      items[i] = &g_nullSlot;
+      continue;
+    }
+    if (items[i]->kind == K_GROUP)
+      fillNullSlots(items[i]->sub, items[i]->subCount, depth + 1);
+  }
+}
+void fillNulls()
+{
+  g_nullSlot = Item();
+  g_nullSlot.n = "";
+  g_nullSlot.kind = K_ACT;
+  fillNullSlots(g_root, ROOT_COUNT, 0);
 }
 
 // 单选组不变式：组内恒有且只有一项 on。归一化只在下标最小者上保留，全关则落到
@@ -623,6 +688,12 @@ bool pushLevel(Item **items, int count)
 {
   if (g_depth + 1 >= LEVEL_MAX)
     return false;
+  // 进层前再兜一次空表：newGroup 已经归一，这里是给“应用手写 sub/Count”的保险。
+  if (count > 0 && !items)
+  {
+    g_modelFault |= MF_ACCCOUNT;
+    count = 0;
+  }
   closeGroup(false); // 换层必须收起展开组：新层的 items 里没有它的子项
   camGlide = false;  // 新层的 cam 是全新弹簧，滑行模式不继承
   Level &n = g_levels[++g_depth];

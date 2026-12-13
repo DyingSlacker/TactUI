@@ -7,6 +7,64 @@
 基线判定规则：纯重构要求 `ALL` + 全部 `SEG` + `TAIL` 逐项一致；功能/视觉改动
 必须写明哪几段变了以及原因。基线值不接受"只更新 ALL"。
 
+## 2026-12-13 误用兜底：空槽不再把设备搞重启（+ 三处构造期归一）
+
+前几轮补的是**扩展性**（别人能加什么），这轮补的是**误用代价**——别人写错一行，
+设备是重启还是画错一行？自检固件永远摆得对，所以这些路径在固件里一条都走不到，
+全部在 PC 端造（`native-check/entry_null.cpp`，四个段：list/acc/opt/api）。
+
+### 1. 列表空槽：段错误 → 空白行 + 故障位
+
+`Item *root[8] = {a, b, c};` 剩下五格 `nullptr` 是最常见的误用（静态数组零初始化，
+编译器不提醒）。此前 `drawListLevel` 第一行就 `m->kidOf` 空解引用，`rowY` /
+`rowShown` / `rowHT` / `topCount` / `visCount` / 光标移动 / `confirm()` 七条路径
+同样。现在两层：
+
+- `tact_ui_init` 在 `buildModel` 之后调 `fillNulls()`：根表与各普通组的空槽填成
+  `g_nullSlot`（空标题 `K_ACT`，按 OK 无反应），置 `MF_NULLITEM`（512）；
+- inline 与绘制/输入层同时判空，防“init 之后被改坏”的那条路。
+
+为什么填 `K_ACT` 而不是 `K_OFF` / `K_INFO`：前者按下会睡眠、后者会弹一张空 toast，
+两个都比“什么都不发生”更误导。
+
+### 2. 展开组空子项：构造期空解引用
+
+`newAcc` 里 `sub[k]` 为空时原来只 `continue`，但 `subCount` 不减，`accOns` /
+`accSel` / 绘制随后照样遍历到它；k>0 时“嗅首项判单选组”还直接读 `sub[0]->kind`。
+现在空槽顶成 `g_nullKid[k]`（空 `K_CHECK`，按 kidIdx 一一对应——**不能共用**一个
+对象，否则后一个槽的 kidIdx 会覆盖前一个），写回数组，置 `MF_ACCCOUNT`。
+`selectRadio` / `accOns` / `accSel` 也加了判空。
+
+### 3. 空表配正数项数
+
+`group("X", nullptr, 5)` 进层后遍历空指针数组；`acc("X", nullptr, 3)` 数得出来却
+一行没有。两处都归一成空组 + `MF_ACCCOUNT`；`pushLevel()` 再兜一次（给“应用手写
+sub/count”的路径）。
+
+### 4. 三处“静默变成别的东西”的构造期参数
+
+- `num()` 的 `vstep`：`uint8_t` → `int16_t`。0..999 域里 `step = 500` 以前被截成
+  244，且不报错。`sizeof(Item)` 仍 104（被省下的 padding 吸收）。
+- `time()`：构造期夹 `0..23 / 0..59`。以前 25:70 会一路画上屏，`resetAll()` 复位的
+  也是这个非法值——`setTime` 夹、构造不夹是两套规矩。
+- `drawOptsPanel`：`opts[it->i]` 没有夹下标（列表行那边一直夹），应用把 `i` 写坏
+  就是一次野读。
+
+### 验收
+
+- **零像素变化**：`git show HEAD:tools/selftest_capture_latest.txt` 与本次采集在
+  归一换行后 **553 行逐字节一致**（含 457 行逐帧哈希、8 个总哈希、15 个 `SEG`、
+  全部证据行）。`ALL/TAIL/.../ACT` 一个都没变。
+- **反向验证**：修前 `null.exe list` 与 `null.exe acc` 都是段错误（退出码 139）；
+  修后四条构造期断言全 PASS。再把 `vstep` 退回 `uint8_t`、去掉 `time` 夹取与
+  `newGroup` 归一、去掉 `MF_NULLITEM` → **4 条 FAIL**，恢复后 ALL OK。
+- **资源**：RAM 47956 → **48580** B（+624 = `g_nullSlot` 104 + `g_nullKid[5]` 520），
+  Flash 376356 → **376822** B（+466），COM4 `loop=68 fps fail=0 drop=0`。
+  `sizeof(Item)` 仍 104 B（`g_items` = 5824 = 56×104，`riscv32-esp-elf-nm -S` 实测）。
+
+**没做的**：把空槽升级成“运行时压缩数组”。压缩要改 `Level.count` 与根表长度的
+存法，会让“应用持有数组”这个前提变复杂；填一行空白已经够“不崩、查得出”。
+
 ## 2026-12-13 按“给别人用的库”补四个缺口：动作行 / 取值域 / 复选组位图 / 邻接校验
 
 用户明确了这个库的终点是**给别人、别的 agent 直接用的通用 UI 库**，不是“自己项目

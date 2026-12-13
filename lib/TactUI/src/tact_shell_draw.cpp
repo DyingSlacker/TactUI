@@ -101,6 +101,8 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
   for (int i = 0; i < L.count; i++)
   {
     Item *m = L.items[i];
+    if (!m)
+      continue; // 空槽：占一行高度（rowY 里给 16），但不画
     // 子项的可见性完全由行高决定：展开时从 0 长出，收起时缩回 0 才消失。
     // 不能按 g_accOpen 判断——BACK 会把 g_accOpen 立刻清零，那样整组子项
     // 会在一帧里闪没，收起弹簧根本没机会被看到。
@@ -518,7 +520,9 @@ static inline float overshootShift(float ex, float from, float to)
 // OPTS：e<.95 时值从右对齐位置滑向居中放大，e>.95 后画轮盘。
 static void drawOptsPanel(Item *it, float ex, float e, float row)
 {
-  const char *word = it->opts[it->i];
+  // 下标夹一次：列表行右侧一直夹（drawList 的 clampi），面板这里以前没夹——
+  // 应用把 i 写坏（或表被截断后留下旧下标）就是一次野读。
+  const char *word = it->opts ? it->opts[clampi(it->i, 0, it->optc > 0 ? it->optc - 1 : 0)] : "";
   if (e < .95f)
     text(word, lerpf(121.f - width(word), 64.f - width(word, 2.f) / 2.f, ex), lerpf(row + 4, 30, ex),
          max(1.f, lerpf(1.f, 2.f, ex)), 2);
@@ -528,7 +532,7 @@ static void drawOptsPanel(Item *it, float ex, float e, float row)
     const float shift = overshootShift(ex, 121.f - width(word), 64.f - width(word, 2.f) / 2.f);
     clipTop = 18;
     clipBottom = 58;
-    for (int n = 0; n < it->optc; n++)
+    for (int n = 0; it->opts && n < it->optc; n++)
     {
       const float q = n - wheel.x;
       const float k = fabsf(q) < .5f ? 2.f : 1.f;

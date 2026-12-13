@@ -267,7 +267,8 @@ enum ModelFault : uint16_t
   MF_ACCMIX = 32,  // 展开组子项类型不对：混用 check/radio，或塞进非勾选行（如 K_ACT）
   MF_PUT = 64,     // put() 目标数组容量不足（父项 + 子项放不下）
   MF_ADJACENT = 128, // 展开组子项没有紧跟父项排在同一个 items 数组里（展开会错位）
-  MF_NUMRANGE = 256  // 数值行取值域非法（0<=min<max<=999、step>=1），已退回默认域
+  MF_NUMRANGE = 256, // 数值行取值域非法（0<=min<max<=999、step>=1），已退回默认域
+  MF_NULLITEM = 512  // 列表里有空槽（数组少填一格）：已填成“按了没事”的空白行
 };
 // uint16_t 而不是 uint8_t：故障位会继续加（128 邻接、256 数值域），8 位已经不够。
 // tact::modelFault() 返回 int，应用侧比较方式不受影响。
@@ -352,8 +353,11 @@ inline bool iconOn(const Item *it) { return it->kind == K_SWITCH ? it->on : true
 // 没有展开组时 height 恒为 16、rowY 逐项累加 16（浮点精确），
 // 所以普通列表的像素结果与“i*16”逐位相同。
 // ---------------------------------------------------------------------------
-inline bool rowShown(const Item *m, const Item *open) { return !m->kidOf || m->kidOf == open; }
-inline float rowH(const Item *m) { return m->kidOf ? 16.f * accRows[m->kidIdx].x : 16.f; }
+// 空槽（应用写 `Item *root[8] = {...}` 少填一格）按“占一行的空白行”处理：
+// 行高照旧 16、光标可以经过，但绘制端跳过、按 OK 无反应。不这么做的代价是
+// drawListLevel 第一行就空解引用——ESP32 上直接重启，日志里只有 backtrace。
+inline bool rowShown(const Item *m, const Item *open) { return !m || !m->kidOf || m->kidOf == open; }
+inline float rowH(const Item *m) { return (m && m->kidOf) ? 16.f * accRows[m->kidIdx].x : 16.f; }
 // 第 upto 行的顶部 y（未减滚动 cam）。
 inline float rowY(const Level &L, int upto)
 {
@@ -366,7 +370,7 @@ inline float rowY(const Level &L, int upto)
 // 相机目标、焦点锚点、滚动上限一律用它（参考稿的 hT）——绘制用 rowY（动画值，hK）。
 // 混用会让相机上限跟着生长中的行高一起抬，cam.t 被夹成一小段一小段地往上爬，
 // 整屏看起来就是在追着布局跑。
-inline float rowHT(const Item *m, const Item *open) { return m->kidOf ? (m->kidOf == open ? 16.f : 0.f) : 16.f; }
+inline float rowHT(const Item *m, const Item *open) { return (m && m->kidOf) ? (m->kidOf == open ? 16.f : 0.f) : 16.f; }
 inline float rowYT(const Level &L, int upto)
 {
   float y = 0.f;
@@ -379,7 +383,7 @@ inline int topCount(const Level &L)
 {
   int n = 0;
   for (int i = 0; i < L.count; i++)
-    n += L.items[i]->kidOf ? 0 : 1;
+    n += (L.items[i] && L.items[i]->kidOf) ? 0 : 1;
   return n;
 }
 // 可见行数（展开组的子项只在展开时计入），滚动条据此决定是否出现。
@@ -394,9 +398,11 @@ inline int visCount(const Level &L)
 // 组内已勾选数量，父行右侧“n/5”用。
 inline int accOns(const Item *g)
 {
+  if (!g || !g->sub)
+    return 0;
   int n = 0;
   for (int i = 0; i < g->subCount; i++)
-    n += g->sub[i]->on ? 1 : 0;
+    n += (g->sub[i] && g->sub[i]->on) ? 1 : 0;
   return n;
 }
 // 单选组：子项全是 K_RADIO。父行计数换成“第几项/总数”，OK 互斥。
@@ -409,8 +415,10 @@ inline bool accRadio(const Item *g)
 // 组内当前选中的子项下标（没有则为 -1）。单选组最多一个 on，故取第一个。
 inline int accSel(const Item *g)
 {
+  if (!g || !g->sub)
+    return -1;
   for (int i = 0; i < g->subCount; i++)
-    if (g->sub[i]->on)
+    if (g->sub[i] && g->sub[i]->on)
       return i;
   return -1;
 }
@@ -517,6 +525,9 @@ bool setAccBits(Item *g, int b, bool notify);
 // 真的紧跟在它后面（行位置按“父项下标 +1”算出）。摆错置 MF_ADJACENT —— 这类
 // 错误没有崩溃、只是展开后错位，靠肉眼看很难发现。在 buildModel 之后调一次。
 void verifyAdjacency();
+// 空槽兜底：根表与各普通组的子表里出现 nullptr 时填成 g_nullSlot（按了没事的
+// 空白动作行）并置 MF_NULLITEM。tact_ui_init 在 buildModel 之后自动调一次。
+void fillNulls();
 Item *newDlg(const char *title, const char *body, int kind, const char *ok, const char *cancel);
 void addLeaf(Item *it);
 void resetAll();

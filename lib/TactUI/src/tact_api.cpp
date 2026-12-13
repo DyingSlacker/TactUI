@@ -58,6 +58,9 @@ void tact_ui_init()
   g_changeCalls = 0;
   g_modelFault = MF_NONE; // 每次冷启动重新统计本轮模型构建的问题
   TACT_APP.buildModel();
+  // 空槽兜底：必须在 normalizeRadios/verifyAdjacency 之前——它们都要遍历列表，
+  // 而应用少填一格时那些位置还是 nullptr。
+  fillNulls();
   // 单选组不变式：默认值写错（两项 true / 全 false）在这里兜住。demo 的 THEME
   // 恰好一项选中 → 本次调用不改任何字段，冻结哈希不受影响。
   normalizeRadios();
