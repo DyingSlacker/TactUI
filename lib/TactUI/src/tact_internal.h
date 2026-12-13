@@ -232,6 +232,18 @@ extern Slot slots[CAP_NUM_SLOTS];
 // 主页温度大数字（4 倍字）的滚动槽位，与数值面板同款但独立实例。
 extern Slot hslots[4];
 
+// 数值面板的**水平**滑移：位数一变（99->100、-0.05->0.00），整串要重新居中，
+// 右缘 R 会跳半个字符宽。setDigits 在那一刻给这个弹簧一个“与旧布局对齐”的初值，
+// 之后它弹回 0——否则数字是闪一下瞬移的。与数字滚动同一套手感。
+extern Spring numSlide;
+
+// 槽位占宽（3 倍字：数字 advance 18、小数点 9、空格 0）。空格但旧字符还在滚出去时
+// 保留旧字符的占宽：否则那个槽塌成 0，退出中的字形会压在左邻身上
+// （"-0.05" -> "0.00" 时负号正好落在 0 上，是实测抓到的）。
+float numSlotW(const Slot &o);
+// 当前槽位占用的整串宽度（最右位算墨迹 15 而不是 advance 18）。
+float numSlotsW();
+
 extern Spring *g_springs[CAP_SPRINGS];
 extern int g_nsprings;
 

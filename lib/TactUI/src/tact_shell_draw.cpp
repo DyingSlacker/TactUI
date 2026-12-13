@@ -578,26 +578,44 @@ static void drawTimePanel(Item *it, float ex, float e, float row)
 static void drawNumPanel(Item *it, float ex, float e, float row, const char *value)
 {
   const float k = max(1.f, lerpf(1.f, 3.f, ex));
-  const float vx = lerpf(121.f - width(value), 64.f - width(value, 3.f) / 2.f, ex), vy = lerpf(row + 4, 22, ex);
+  // 小数点只占 9px（数字 18px）：3 倍字号下点本身才 3px，给满一格会把 "0.35"
+  // 摊成 "0 . 3 5"。所以整串的实际占宽比 width() 少 9px/个点。dots = 0 时下面
+  // 三个式子与改前逐位相同——整数行的像素一个都不动。
+  int dots = 0;
+  for (const char *q = value; q && *q; q++)
+    if (*q == '.')
+      dots++;
+  const float wv = width(value, 3.f) - 9.f * (float)dots;
+  const float vx = lerpf(121.f - width(value), 64.f - wv / 2.f, ex), vy = lerpf(row + 4, 22, ex);
   if (e > .95f)
   {
     // e>.95 后不再用 vx，必须把 expand 的过冲显式补到居中槽位上，
     // 否则数字滑到中间后的回弹完全看不见。
-    const float shift = vx - (64.f - width(value, 3.f) / 2.f);
+    const float shift = vx - (64.f - wv / 2.f);
     // 放宽裁剪，让数字滚动末端的过冲（约 3~4px）真正显示出来。
     clipTop = 18;    // 上边线在 y=16，留出 1px 空隙
     clipBottom = 47; // 进度条框从 y=48 开始，不能越过
-    const float right = 64.f + width(value, 3.f) / 2.f;
+    const float right = 64.f + wv / 2.f;
     static const float DIGIT_STEP = 25.f;
-    // 从右往左摆，步长按“这一槽的目标字符”给：数字 18px（一个 3 倍字宽，位与位
-    // 紧贴），小数点 9px（点本身只有 3px，给满 18 会把 "24.6" 摊成 "2 4 . 6"）。
-    // 纯数字串每步都是 18，结果与原来的 right-15-p*18 逐位相同 → 整数行零像素变化。
-    float dx = right - 15 + shift;
+    // 从右往左摆。dx 是**本槽的左边缘**，所以下一槽的位置要减去**下一槽**的宽度：
+    // 本槽右边缘 = dx + 本槽宽度，下一槽左边缘 = 右边缘 - 下一槽宽度。
+    // （写成“减本槽宽度”会让整串逐位左移一格，小数点和它左边那位叠在一起——
+    //  "-0.35" 里 "0" 和 "." 会撞成 "@"，这是实测抓到的。）
+    // 纯数字串每步都是 18，结果与原来的 right-15-p*18 逐位相同 → 整数行零像素。
+    // numSlide：位数变化时整串的滑移（见 tact_menu.cpp 的 setDigits）。
+    float dx = right - 15 + shift + numSlide.x;
     for (int p = 0; p < CAP_NUM_SLOTS; p++)
     {
       Slot &o = slots[p];
       const float q = o.s.x;
-      if (o.now != ' ')
+      if (o.now == '.')
+      {
+        // 小数点单独画方块：字库里的 '.' 是 2×2 个像素点，3 倍字号下只有 6×6，
+        // 夹在 21px 高的数字中间像一颗噪点。数字槽仍走 text，所以 1 倍字号的
+        // 地方（列表行、时间 07:30）用的还是字库那个点，一个像素都不变。
+        rect(dx + 1.f, 22.f + q * DIGIT_STEP + 15.f, 4.f, 4.f);
+      }
+      else if (o.now != ' ')
         text(charStr(o.now), dx, 22 + q * DIGIT_STEP, 3, 2);
       if (o.old != ' ' && fabsf(q) > .02f)
       {
@@ -609,7 +627,9 @@ static void drawNumPanel(Item *it, float ex, float e, float row, const char *val
         clipTop = 18;
         clipBottom = 47;
       }
-      dx -= (o.now == '.' ? 9.f : 18.f);
+      // 占宽用槽对象算，不用 `now` 字符：空格但旧字符还在滚出去时要保留占宽，
+      // 否则下一槽与本槽的 x 相等，两个字形直接叠在一起。
+      dx -= (p + 1 < CAP_NUM_SLOTS) ? numSlotW(slots[p + 1]) : 0.f;
     }
     clipTop = 0;
     clipBottom = 64;

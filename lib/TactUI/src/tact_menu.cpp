@@ -910,10 +910,47 @@ static void setSlotChars(SlotT (&o)[N], int dir, GetChar charAt)
   }
 }
 
+// 槽位占宽：见 tact_internal.h 的说明（空格 + 旧字符滚出时保留旧占宽）。
+float numSlotW(const Slot &o)
+{
+  if (o.now == '.')
+    return 9.f;
+  if (o.now != ' ')
+    return 18.f;
+  return (o.old != ' ' && fabsf(o.s.x) > .02f) ? (o.old == '.' ? 9.f : 18.f) : 0.f;
+}
+
+float numSlotsW()
+{
+  float w = 15.f; // 最右位只算墨迹（advance 是 18），与 width(str, 3) - 9*点的口径一致
+  for (int p = 1; p < CAP_NUM_SLOTS; p++)
+    w += numSlotW(slots[p]);
+  return w;
+}
+
 void setDigits(int v, int dec, int dir)
 {
   const char *s = numStr(v, dec);
   const int len = (int)strlen(s);
+
+  if (!dir)
+    numSlide.x = numSlide.v = 0; // 打开面板：整串从静态开始，不带着上一次的滑移
+  else
+  {
+    // 位数变了才有“重新居中”：R = 64 + wv/2，wv 差 18 就是 R 差 9。
+    // 把差值取反给弹簧当初值 → 这一帧的布局与旧的一模一样（连续），随后弹回 0。
+    int dots = 0;
+    for (const char *q = s; q && *q; q++)
+      if (*q == '.')
+        dots++;
+    const float wvNew = width(s, 3.f) - 9.f * (float)dots;
+    const float wvOld = numSlotsW();
+    if (fabsf(wvNew - wvOld) > .5f)
+    {
+      numSlide.x += (wvOld - wvNew) * .5f;
+      numSlide.v = 0;
+    }
+  }
   setSlotChars(slots, dir, [&](int p) { return p < len ? s[len - 1 - p] : ' '; });
 }
 

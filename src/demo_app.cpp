@@ -40,7 +40,8 @@ static int chartY(float v) { return JR(clampf(40.f - (v - 24.6f) * 11.f, 20.f, 6
 static Item *g_bright, *g_volume, *g_vibrate, *g_timer, *g_motion, *g_wireless, *g_invert, *g_autoSleep, *g_calm;
 static Item *g_erase; // ERASE 对话框：确认后复位全部设置
 static Item *g_dlgSub[4]; // 对话框变体演示（完成/询问/警告/错误），自检脚本也用它
-static Item *g_displaySub[7], *g_soundSub[9], *g_systemSub[10], *g_timeSub[2];
+static Item *g_displaySub[7], *g_soundSub[9], *g_systemSub[12], *g_timeSub[2];
+static Item *g_gamma, *g_offset; // 正常固件的定点小数演示行（自检树不建这两行）
 #if TACT_SELFTEST
 // 只建不挂的动作行与数值行：自检固件的菜单树是冻结的（加一行就改像素），
 // 所以新机制用“构造出来但不上屏”的项来验，见 ACT 段。
@@ -175,7 +176,20 @@ static void buildModel()
   g_systemSub[7] = newGroup("DIALOG", g_dlgSub, 4);
   // 动作行演示：按 OK 直接调 appBeep（不换层、不弹固定文案，由应用自己决定反馈）。
   g_systemSub[8] = tact::action("BEEP", appBeep);
-  g_root[3] = newGroup("SYSTEM", g_systemSub, 9);
+
+  // 定点小数行演示（只在正常固件：自检树的 SYSTEM 是冻结的 6 项）：
+  //   GAMMA   1.8   —— dec=1，域 0.8..2.5，每次 ±0.1
+  //   OFFSET -0.35  —— dec=2 且带负号，域 -0.50..0.50，每次 ±0.05
+  // 与整数行是同一个 kind：样式、面板、步进、夹取完全一样，只有显示多一个小数点。
+  g_gamma = tact::fnum("GAMMA", 18, 8, 25, 1, 1);
+  g_offset = tact::fnum("OFFSET", -35, -50, 50, 5, 2);
+  g_gamma->user = "gamma";   // 存档用的稳定 key（n 是屏上文案，改文案不能弄坏 key）
+  g_offset->user = "offset";
+  addLeaf(g_gamma);
+  addLeaf(g_offset);
+  g_systemSub[9] = g_gamma;
+  g_systemSub[10] = g_offset;
+  g_root[3] = newGroup("SYSTEM", g_systemSub, 11);
 #endif
   g_root[4] = chart;
   g_root[5] = newGroup("TIME", g_timeSub, 2);

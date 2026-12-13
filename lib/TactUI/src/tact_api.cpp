@@ -37,6 +37,10 @@ void tact_ui_init()
     hslots[i].s = Spring(0, .20f + i * .02f, .58f); // 主页大数字：快、轻、微弹，高位慢半拍
     hslots[i].s.snapMul = 5.f;
   }
+  // 面板整串的水平滑移：位移量只有 9px 左右，用比数字滚动稍硬一点的阻尼，
+  // 让它看起来像“整串挪位”而不是“数字在甩”。
+  numSlide = Spring(0, .55f, .78f);
+  numSlide.snapMul = 5.f;
   knobs[0] = Spring(4, .3f, .55f);
   knobs[1] = Spring(11, .3f, .55f);
   knobs[2] = Spring(7, .3f, .55f);
@@ -121,6 +125,7 @@ void tact_ui_init()
     addSpring(&slots[p].s);
   for (int i = 0; i < 4; i++)
     addSpring(&hslots[i].s);
+  addSpring(&numSlide); // 面板水平滑移
   for (int i = 0; i < g_nswsprings; i++)
     addSpring(&g_switchSprings[i]);
 

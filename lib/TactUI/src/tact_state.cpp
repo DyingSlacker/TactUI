@@ -53,6 +53,7 @@ uint8_t g_accDirty = 0;
 
 Slot slots[CAP_NUM_SLOTS];
 Slot hslots[4];
+Spring numSlide; // 数值面板的水平滑移（见 tact_internal.h）
 
 Spring *g_springs[CAP_SPRINGS];
 int g_nsprings = 0;
