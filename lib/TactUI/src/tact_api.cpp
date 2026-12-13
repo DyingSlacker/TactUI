@@ -24,9 +24,12 @@ void tact_ui_init()
     pageRows[r] = Spring(0, .32f + r * .04f, SOFT);
     rowS[r] = Spring(1, .24f, .6f);
   }
-  for (int p = 0; p < 3; p++)
+  for (int p = 0; p < CAP_NUM_SLOTS; p++)
   {
-    slots[p].s = Spring(0, .24f + p * .05f, .52f); // 阻尼更低，数字滚动尾段可见回弹
+    // 只给前三位加速度差（低位更快、高位慢半拍），后两位（符号位/小数高位）
+    // 跟第三位同档：它们极少变化，跟着排的话符号会慢得像卡了一下。
+    const int k = p < 3 ? p : 2;
+    slots[p].s = Spring(0, .24f + k * .05f, .52f); // 阻尼更低，数字滚动尾段可见回弹
     slots[p].s.snapMul = 5.f; // 数字绘制乘 25px，残余 0.02 就是半像素的自己挪动
   }
   for (int i = 0; i < 4; i++)
@@ -113,10 +116,9 @@ void tact_ui_init()
     addSpring(&nestRows[r]);
   }
   for (int p = 0; p < 3; p++)
-  {
+    addSpring(&knobs[p]); // knobs 只有 3 个，别跟着 slots 一起扩
+  for (int p = 0; p < CAP_NUM_SLOTS; p++)
     addSpring(&slots[p].s);
-    addSpring(&knobs[p]);
-  }
   for (int i = 0; i < 4; i++)
     addSpring(&hslots[i].s);
   for (int i = 0; i < g_nswsprings; i++)

@@ -39,7 +39,7 @@ def main():
             continue
         text = raw.decode("utf-8", "replace").rstrip("\r\n")
         lines.append(text)
-        if text.startswith("ACT:"):  # 最后一段（动作行/取值域/位图）收尾
+        if text.startswith("FNUM:"):  # 最后一段（定点小数行）收尾
             break
     s.close()
 
@@ -49,7 +49,7 @@ def main():
     for l in lines:
         if l.startswith(("ALL:", "TAIL:", "FALL:", "WALL:", "TALL:", "DALL:", "AALL:", "RALL:",
                          "LEVELS:", "NEST:", "SWITCH:", "WIDGET:", "TOAST:", "DIALOG:", "ACC:",
-                         "RADIO:", "SET:", "FAULT:", "TOASTW:", "GROUP:", "ACT:")):
+                         "RADIO:", "SET:", "FAULT:", "TOASTW:", "GROUP:", "ACT:", "FNUM:")):
             print(l)
 
 

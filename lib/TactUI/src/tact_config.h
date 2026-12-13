@@ -44,6 +44,10 @@ const int CAP_ACC_KIDS = 5;
 // 选项滚轮项数上限：只是“防止误传一个巨大数字”的护栏（滚轮是整列滚动、超出的
 // 部分被裁剪带切掉，几十项既没意义也拖帧）。文字数组按指针存，不占项池。
 const int CAP_OPTS = 12;
+// 数值面板的滚动数字槽：一位一个槽。5 个够 "-999" 与 "-24.6"（3 倍字号下，
+// 128px 屏最多放 7 位，5 位是“留够标题和边距”的实用上限）。
+// 非负数用不到的槽是空格，绘制端直接跳过 —— 槽位扩到 5 对整数行零像素影响。
+const int CAP_NUM_SLOTS = 5;
 const int CAP_SPRINGS = 96; // 实注 93（含 dimS、5 个展开行弹簧、子窗滚动、开关弹簧 30），留 3 个余量
 static_assert(CAP_ITEMS >= 49, "CAP_ITEMS 不足：菜单模型会越界");
 static_assert(CAP_LEAVES >= 37, "CAP_LEAVES 不足：扁平菜单会越界");

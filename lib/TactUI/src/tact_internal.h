@@ -228,7 +228,7 @@ extern Item *g_accLeaving;
 // 原值时快照相同，但用户确实改过，汇报“现在是什么”比“什么都没发生”更诚实。
 extern uint8_t g_accDirty;
 
-extern Slot slots[3];
+extern Slot slots[CAP_NUM_SLOTS];
 // 主页温度大数字（4 倍字）的滚动槽位，与数值面板同款但独立实例。
 extern Slot hslots[4];
 
@@ -511,6 +511,8 @@ void popup(float t, const R *from, float tw, float th, int sink, float shakeX, C
 // 构造器是通用模型机制，留在引擎；具体菜单树由应用侧 buildModel 调用它们搭建。
 Item *mk(const char *n, Kind k);
 Item *newNum(const char *n, int v, int min = 0, int max = 100, int step = 5);
+// 定点小数行（同一 kind，多一个显示位）。v/min/max/step 都是放大 10^dec 倍的整数。
+Item *newFnum(const char *n, int v, int min, int max, int step, int dec);
 Item *newSw(const char *n, bool on);
 Item *newOpts(const char *n, const char *const *opts, int cnt);
 Item *newTime(const char *n, int h, int m);
@@ -576,10 +578,13 @@ void notifyRestored();
 extern int g_changeCalls;
 const char *msg2(const char *a, const char *b);
 const char *intStr(int v);
+// 数值面板/列表行的字符串：dec = 0 时与 intStr 逐字节相同（共用同一个 scratch 槽，
+// 调用次数不变，所以字符串轮转顺序也不变）。
+const char *numStr(int v, int dec);
 const char *pad2(int v);
 const char *charStr(char c);
 const char *clockText(const int t[2]);
-void setDigits(int v, int dir);
+void setDigits(int v, int dec, int dir); // dec = 0 与旧行为逐字节相同
 void setHomeTemp(int dir);
 void startNest(int dir, int other);
 float nestDx(int row, int mode);

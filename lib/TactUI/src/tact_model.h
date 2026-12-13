@@ -76,6 +76,11 @@ struct Item
   // vstep 是 int16_t 而不是 uint8_t：步长可以合法地大于 255（0..999 的域里
   // “半程步长 500”是常见写法），窄类型会静默把 500 变成 244。
   int16_t vstep = 5;
+  // K_NUM 的小数显示位（fnum() 才有非零值）：0 = 整数，1..2 = 定点小数。
+  // 值本身永远是整数 v，**按 10^dec 放大**：fnum("T", 246, 200, 300, 10, 1) 屏上
+  // 显示 24.6、value() 返回 246。用放大整数而不是 float：夹取/步进/判重/存档全是
+  // 整数运算，没有累加误差，NVS 存 int 也天然合适。
+  uint8_t dec = 0;
   tacti::Spring *a = 0, *b = 0;
   // 选项文字表（K_OPTS）：**调用方的数组必须长期有效**（static 或字面量数组），
   // 引擎只存指针、不复制。项数由 optc 给出，不再有“固定 3 槽”的上限。
@@ -107,8 +112,20 @@ struct Item
 Item *item(const char *n, Kind k);
 // 数值行：min/max/step 决定面板的步进、进度条归一与 setNum 的夹取范围。
 // 默认 0..100 步进 5（历史行为）。约束 0 <= min < max <= 999 且 step >= 1，
-// 违反时置 MF_NUMRANGE 并退回默认值（面板只有 3 个数字槽，画不出 4 位数）。
+// 违反时置 MF_NUMRANGE 并退回默认值。上限 999 是“整数三位”的约定（面板槽位
+// 够画 5 位，但 num() 保持三位不动：换了域就得重算进度条与文档，收益不抵风险）。
+// 要负数或小数用 fnum()。
 Item *num(const char *n, int v, int min = 0, int max = 100, int step = 5);
+// 定点小数行：**样式、kind、面板、步进、夹取、存档全部与 num() 相同**，只有
+// “显示”多了个小数点。所以它不是新控件，是同一个控件的小数显示模式。
+//
+//   tact::fnum("TEMP", 246, 200, 300, 10, 1);   // 屏上 24.6，value() = 246
+//
+// v / min / max / step 都是**放大 10^dec 倍**的整数（上面的 246 表示 24.6，
+// step 10 表示每次 ±1.0）。dec ∈ 0..2；dec = 0 时与 num() 完全等价。
+// 域超出面板槽位（放大后总字符数 > CAP_NUM_SLOTS）或 dec 非法 → 退回整数显示
+// 并置 MF_NUMRANGE，不会建出“最高位被裁掉”的项。
+Item *fnum(const char *n, int v, int min, int max, int step, int dec);
 Item *sw(const char *n, bool on);
 Item *opts(const char *n, const char *const *options, int cnt);
 Item *time(const char *n, int h, int m);

@@ -44,7 +44,7 @@ static Item *g_displaySub[7], *g_soundSub[9], *g_systemSub[10], *g_timeSub[2];
 #if TACT_SELFTEST
 // 只建不挂的动作行与数值行：自检固件的菜单树是冻结的（加一行就改像素），
 // 所以新机制用“构造出来但不上屏”的项来验，见 ACT 段。
-static Item *g_actFn, *g_actNull, *g_rng;
+static Item *g_actFn, *g_actNull, *g_rng, *g_fnum;
 #endif
 // 动作行的回调（定义在 appChanged 附近）：buildModel 里要拿它的地址。
 static void appBeep(Item *it);
@@ -227,6 +227,9 @@ static void buildModel()
   g_actFn = tact::action("PING", appBeep);
   g_actNull = tact::action("PONG", 0);
   g_rng = tact::num("RNG", 500, 0, 999, 10);
+  // 定点小数行：与整数行同一个 kind，只是显示多一个小数点。这里 246 表示 24.6，
+  // 域 20.0..30.0、每次 ±1.0。同样只建不上屏，池下标不挪。
+  g_fnum = tact::fnum("FIX", 246, 200, 300, 10, 1);
 #endif
 }
 
@@ -864,6 +867,7 @@ Item *tact_demo_act(int which) { return which ? g_actNull : g_actFn; }
 int tact_demo_acts() { return g_acts; }
 // 仅自检固件：自定义取值域的数值行（ACT 段验证 setNum 按域夹取）。
 Item *tact_demo_rng() { return g_rng; }
+Item *tact_demo_fnum() { return g_fnum; }
 // 仅自检固件：复选组（ACT 段验证 bits/setBits）。
 Item *tact_demo_alerts() { return g_alerts; }
 // 仅自检固件：把几个设置项交给脚本，验证写入门面（tact::setIndex/setOn/setNum）。

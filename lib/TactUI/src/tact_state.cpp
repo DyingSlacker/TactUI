@@ -51,7 +51,7 @@ Item *g_accOpen = 0;
 Item *g_accLeaving = 0;
 uint8_t g_accDirty = 0;
 
-Slot slots[3];
+Slot slots[CAP_NUM_SLOTS];
 Slot hslots[4];
 
 Spring *g_springs[CAP_SPRINGS];

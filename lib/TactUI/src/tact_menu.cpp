@@ -79,6 +79,50 @@ Item *newNum(const char *n, int v, int min, int max, int step)
   it->hasDef = true;
   return it;
 }
+
+// 放大后要占几个字符（含负号与小数点），用来判断面板槽位够不够。
+static int numChars(int v, int dec)
+{
+  const int a = v < 0 ? -v : v;
+  int unit = 1;
+  for (int i = 0; i < dec; i++)
+    unit *= 10;
+  int d = 1; // 整数部分的位数（不是放大值的位数：9999 放大 10 倍是 999.9，整数 3 位）
+  for (int t = a / unit / 10; t > 0; t /= 10)
+    d++;
+  return d + (v < 0 ? 1 : 0) + (dec > 0 ? 1 + dec : 0);
+}
+
+Item *newFnum(const char *n, int v, int min, int max, int step, int dec)
+{
+  Item *it = mk(n, K_NUM);
+  // 校验由 fnum 自己做，**不复用 newNum 的 999 上限**：那是“整数三位”的约定，
+  // 而放大后的整数域本来就可以到 9999（dec=1 时显示 999.9，正好 5 位）。
+  // 判据只有一条：显示字符串放得进面板槽位。
+  const bool bad = dec < 0 || dec > 2 || min >= max || step < 1 || step > max - min ||
+                   numChars(min, dec) > CAP_NUM_SLOTS ||
+                   numChars(max, dec) > CAP_NUM_SLOTS;
+  if (bad)
+  {
+    // 退回整数模式 + num() 的默认域：宁可屏上是 246 也不能缺最高位（缺位的项
+    // 肉眼极难发现），故障位负责让调用方查得出来。
+    g_modelFault |= MF_NUMRANGE;
+    dec = 0;
+    it->vmin = 0;
+    it->vmax = 100;
+    it->vstep = 5;
+  }
+  else
+  {
+    it->vmin = (int16_t)min;
+    it->vmax = (int16_t)max;
+    it->vstep = (int16_t)step;
+  }
+  it->dec = (uint8_t)dec;
+  it->v = it->defv = clampi(v, it->vmin, it->vmax);
+  it->hasDef = true;
+  return it;
+}
 Item *newSw(const char *n, bool on)
 {
   Item *it = mk(n, K_SWITCH);
@@ -797,6 +841,29 @@ const char *intStr(int v)
   snprintf(p, 12, "%d", v);
   return p;
 }
+const char *numStr(int v, int dec)
+{
+  char *p = scratch<ScratchId::INTSTR, 12>(); // 与 intStr 共用槽位：调用次数/轮转顺序不变
+  if (dec <= 0)
+  {
+    // dec=0 必须与 intStr 完全一致——整数行一个像素都不能变。
+    snprintf(p, 12, "%d", v);
+    return p;
+  }
+  // 按绝对值拆：C 的除法向零取整，-246/10 = -24 而 -246%10 = -6，
+  // 直接拼会得到 "-24.-6"。域被夹在 ±99999 内，不会碰到 INT_MIN 的溢出。
+  const int a = v < 0 ? -v : v;
+  int unit = 1;
+  for (int i = 0; i < dec; i++)
+    unit *= 10;
+  const int ip = a / unit, fp = a % unit;
+  if (dec == 1)
+    snprintf(p, 12, "%s%d.%d", v < 0 ? "-" : "", ip, fp);
+  else
+    snprintf(p, 12, "%s%d.%02d", v < 0 ? "-" : "", ip, fp); // 0.05 要显示 0.05
+  return p;
+}
+
 const char *pad2(int v)
 {
   char *p = scratch<ScratchId::PAD2, 4>();
@@ -843,12 +910,11 @@ static void setSlotChars(SlotT (&o)[N], int dir, GetChar charAt)
   }
 }
 
-void setDigits(int v, int dir)
+void setDigits(int v, int dec, int dir)
 {
-  char str[8];
-  snprintf(str, sizeof(str), "%d", v);
-  const int len = (int)strlen(str);
-  setSlotChars(slots, dir, [&](int p) { return p < len ? str[len - 1 - p] : ' '; });
+  const char *s = numStr(v, dec);
+  const int len = (int)strlen(s);
+  setSlotChars(slots, dir, [&](int p) { return p < len ? s[len - 1 - p] : ' '; });
 }
 
 // 主页温度采样更新：逐字符比较，变化的位滚动。dir 由采样升降决定。

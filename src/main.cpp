@@ -50,6 +50,8 @@ void runAct(tact::Item *it); // 引擎侧动作行分派（tact_menu.cpp）
 tact::Item *tact_demo_act(int which);
 int tact_demo_acts();
 tact::Item *tact_demo_rng();
+tact::Item *tact_demo_fnum();
+const char *numStr(int v, int dec); // tact_menu.cpp：dec=0 时与 intStr 相同
 tact::Item *tact_demo_alerts();
 }
 namespace {
@@ -785,6 +787,42 @@ static void runFaultScript()
                 twoSprings, msgOk, tact::modelFault());
 }
 
+// 定点小数行：同一个 kind、多一个显示位，所以样式/面板/步进/夹取全复用整数那套。
+// 这里只验“字符串对不对、域夹取对不对、统一值访问器认不认它”；像素留给 PC 端的
+// fnum.exe —— 自检树的每一行都在冻结基线上，塞不进新控件。
+// 跑在 runFaultScript 之后：那时项池已被故意撑满，所以本段一个项都不建。
+static void runFnumScript()
+{
+  tact::Item *fx = tacti::tact_demo_fnum();
+  const int f0 = tact::modelFault();
+
+  char s0[12], sHi[12], sLo[12];
+  if (fx)
+    snprintf(s0, sizeof s0, "%s", tacti::numStr(fx->v, fx->dec));
+  const bool fmt = fx && !strcmp(s0, "24.6");
+
+  // 步进/夹取走模型侧同一份实现：面板按键最终也落到 setNum，所以这里等价。
+  if (fx)
+    tact::setNum(fx, 246 + 500); // 越过上界 300
+  const bool hi = fx && fx->v == 300;
+  if (fx)
+    snprintf(sHi, sizeof sHi, "%s", tacti::numStr(fx->v, fx->dec));
+  if (fx)
+    tact::setNum(fx, 0); // 越过下界 200
+  const bool lo = fx && fx->v == 200;
+  if (fx)
+    snprintf(sLo, sizeof sLo, "%s", tacti::numStr(fx->v, fx->dec));
+  const bool loStr = fx && !strcmp(sLo, "20.0");
+  const bool valOk = fx && tact::hasValue(fx) && tact::value(fx) == 200;
+
+  if (fx)
+    tact::setNum(fx, 246); // 复原（不上屏，只是让状态回到初值）
+  const int df = tact::modelFault() - f0; // 本段不该新增故障位
+  const bool ok = fmt && hi && lo && loStr && valOk && df == 0 && fx && fx->dec == 1;
+  Serial.printf("FNUM:%s(fmt=%d '%s' hi=%d '%s' lo=%d '%s' val=%d dec=%d dfault=%d)\r\n",
+                ok ? "OK" : "FAIL", fmt, s0, hi, sHi, lo, sLo, valOk, fx ? fx->dec : -1, df);
+}
+
 // toast 宽度首帧到位：卡片四边的水平目标就是 g_toastW 算出来的
 // （updateFocusTarget 里的 64-tw/2 与 tw），所以“弹出时宽度还在缓动”等于让目标
 // 自己从中心往外长，卡片会先缩到中间再向两边张开、横向明显慢于纵向。只有本节
@@ -976,6 +1014,7 @@ static void runSelftest()
   runToastWidthScript();
   runGroupScript();
   runActScript();
+  runFnumScript();
   for (;;) vTaskDelay(1);
 }
 } // namespace

@@ -171,7 +171,7 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
     else if (m->kind == K_TIME)
       rv = clockText(m->time);
     else if (m->kind == K_NUM)
-      rv = intStr(m->v);
+      rv = numStr(m->v, m->dec);
     // 动作行也画 ">"：它和分组/提示行一样“按下去会发生点什么”，视觉上给同一提示。
     if (m->kind == K_GROUP || m->kind == K_INFO || m->kind == K_ACT)
       text(">", x + 116, y + 4, 1, 1, f);
@@ -589,10 +589,14 @@ static void drawNumPanel(Item *it, float ex, float e, float row, const char *val
     clipBottom = 47; // 进度条框从 y=48 开始，不能越过
     const float right = 64.f + width(value, 3.f) / 2.f;
     static const float DIGIT_STEP = 25.f;
-    for (int p = 0; p < 3; p++)
+    // 从右往左摆，步长按“这一槽的目标字符”给：数字 18px（一个 3 倍字宽，位与位
+    // 紧贴），小数点 9px（点本身只有 3px，给满 18 会把 "24.6" 摊成 "2 4 . 6"）。
+    // 纯数字串每步都是 18，结果与原来的 right-15-p*18 逐位相同 → 整数行零像素变化。
+    float dx = right - 15 + shift;
+    for (int p = 0; p < CAP_NUM_SLOTS; p++)
     {
       Slot &o = slots[p];
-      const float dx = right - 15 - p * 18.f + shift, q = o.s.x;
+      const float q = o.s.x;
       if (o.now != ' ')
         text(charStr(o.now), dx, 22 + q * DIGIT_STEP, 3, 2);
       if (o.old != ' ' && fabsf(q) > .02f)
@@ -605,6 +609,7 @@ static void drawNumPanel(Item *it, float ex, float e, float row, const char *val
         clipTop = 18;
         clipBottom = 47;
       }
+      dx -= (o.now == '.' ? 9.f : 18.f);
     }
     clipTop = 0;
     clipBottom = 64;
@@ -631,7 +636,7 @@ static void drawExpandCard(Item *it, float x, float y, float w, float h, int sin
   // 在展开组相机移动时比上下邻居先到 32px，屏上直接裂开一行。
   const float row = rowY(lvl(), lvl().sel) - lvl().cam.x - (it->kidOf ? accScroll.x * 16.f : 0.f);
   // intStr 用的是轮转缓冲：必须仍在画标题之前取，字符串内容才和原来一致。
-  const char *value = it->kind == K_NUM ? intStr(it->v) : "";
+  const char *value = it->kind == K_NUM ? numStr(it->v, it->dec) : "";
   text(it->n, it->kidOf ? 14.f : lerpf(6, 8, ex), lerpf(row + 4, 7, ex), 1, 2);
   if (e > .5f)
     rect(card.lo.x + 1, card.tp.x + 15, (w - 2) * clampf((e - .5f) * 2.f), 1);

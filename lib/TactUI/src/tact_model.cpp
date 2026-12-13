@@ -17,6 +17,10 @@ Item *num(const char *n, int v, int min, int max, int step)
 {
   return tacti::newNum(n, v, min, max, step);
 }
+Item *fnum(const char *n, int v, int min, int max, int step, int dec)
+{
+  return tacti::newFnum(n, v, min, max, step, dec);
+}
 Item *sw(const char *n, bool on) { return tacti::newSw(n, on); }
 Item *opts(const char *n, const char *const *options, int cnt)
 {

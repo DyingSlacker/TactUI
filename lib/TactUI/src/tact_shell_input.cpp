@@ -198,7 +198,7 @@ void step(int dir)
       nudge.v += -dir * 90;
       return;
     }
-    setDigits(n, n > it->v ? 1 : -1);
+    setDigits(n, it->dec, n > it->v ? 1 : -1);
     grip.v += 22;
     setNum(it, n, true);
   }
@@ -371,7 +371,7 @@ static void confirm()
       screen = SC_PANEL;
       bar.x = 0;
       bar.v = 0;
-      setDigits(it->v, 0);
+      setDigits(it->v, it->dec, 0);
     }
     else if (it->kind == K_SWITCH || it->kind == K_CHECK)
     {
