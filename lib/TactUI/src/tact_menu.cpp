@@ -920,37 +920,39 @@ float numSlotW(const Slot &o)
   return (o.old != ' ' && fabsf(o.s.x) > .02f) ? (o.old == '.' ? 9.f : 18.f) : 0.f;
 }
 
-float numSlotsW()
-{
-  float w = 15.f; // 最右位只算墨迹（advance 是 18），与 width(str, 3) - 9*点的口径一致
-  for (int p = 1; p < CAP_NUM_SLOTS; p++)
-    w += numSlotW(slots[p]);
-  return w;
-}
+// 上一次 setDigits 记下的**字符串**宽度（-1 = 还没有基准）。
+// 为什么不用“槽位当前占宽”：滚出中的旧字符在那几帧里仍占着位置，于是刚跨过
+// 位数边界时再按一下（99->98）会被误判成“又变宽了”，多补 9px —— 连续按键时
+// 偶尔看到位移动画触发两次，就是这个。按字符串宽度比较只认真正变化的位数。
+static float g_numW = -1.f;
 
 void setDigits(int v, int dec, int dir)
 {
   const char *s = numStr(v, dec);
   const int len = (int)strlen(s);
 
+  int dots = 0;
+  for (const char *q = s; q && *q; q++)
+    if (*q == '.')
+      dots++;
+  const float wvNew = width(s, 3.f) - 9.f * (float)dots;
+
   if (!dir)
+  {
     numSlide.x = numSlide.v = 0; // 打开面板：整串从静态开始，不带着上一次的滑移
-  else
+    g_numW = wvNew;
+  }
+  else if (g_numW >= 0.f && fabsf(wvNew - g_numW) > .5f)
   {
     // 位数变了才有“重新居中”：R = 64 + wv/2，wv 差 18 就是 R 差 9。
     // 把差值取反给弹簧当初值 → 这一帧的布局与旧的一模一样（连续），随后弹回 0。
-    int dots = 0;
-    for (const char *q = s; q && *q; q++)
-      if (*q == '.')
-        dots++;
-    const float wvNew = width(s, 3.f) - 9.f * (float)dots;
-    const float wvOld = numSlotsW();
-    if (fabsf(wvNew - wvOld) > .5f)
-    {
-      numSlide.x += (wvOld - wvNew) * .5f;
-      numSlide.v = 0;
-    }
+    numSlide.x += (g_numW - wvNew) * .5f;
+    numSlide.v = 0;
+    g_numW = wvNew;
   }
+  else
+    g_numW = wvNew;
+
   setSlotChars(slots, dir, [&](int p) { return p < len ? s[len - 1 - p] : ' '; });
 }
 

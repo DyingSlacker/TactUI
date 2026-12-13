@@ -241,8 +241,6 @@ extern Spring numSlide;
 // 保留旧字符的占宽：否则那个槽塌成 0，退出中的字形会压在左邻身上
 // （"-0.05" -> "0.00" 时负号正好落在 0 上，是实测抓到的）。
 float numSlotW(const Slot &o);
-// 当前槽位占用的整串宽度（最右位算墨迹 15 而不是 advance 18）。
-float numSlotsW();
 
 extern Spring *g_springs[CAP_SPRINGS];
 extern int g_nsprings;
