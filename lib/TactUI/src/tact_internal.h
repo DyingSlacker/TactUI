@@ -105,6 +105,7 @@ using tact::K_CHART;
 using tact::K_ACC;
 using tact::K_CHECK;
 using tact::K_RADIO;
+using tact::K_ACT;
 
 struct Level
 {
@@ -222,10 +223,10 @@ extern Item *g_accOpen;
 // 汇报要等整组真的缩回父行之后——收起动画期间弹提示会盖住动画，而且立刻变模态
 // 把 BACK 的余韵也吞掉。见 closeGroup() 与 updateFeedback 的收尾段。
 extern Item *g_accLeaving;
-// 进组那一刻各组内 on 的位图快照（位 i = sub[i]->on）。退出时与当前值比较，
-// 相等就是“进去看一眼又出来”，不打扰用户；不等才汇报。单选组归一后恒一位，
-// 复选组按勾选数，两者共用同一份比较，不需要各写一套。
-extern uint8_t g_accSnap;
+// 这一趟组内有没有**发生过提交**（脏标记）。退出时据此决定要不要汇报：
+// 进去看一眼又出来 = 0，不打扰用户。刻意不用“收起时比较位图快照”：A→B→A 回到
+// 原值时快照相同，但用户确实改过，汇报“现在是什么”比“什么都没发生”更诚实。
+extern uint8_t g_accDirty;
 
 extern Slot slots[3];
 // 主页温度大数字（4 倍字）的滚动槽位，与数值面板同款但独立实例。
@@ -255,18 +256,22 @@ extern int g_nitems;
 // 模型构造期的容量/一致性故障位。构造器溢出时不再“静默复用末槽”，而是置位
 // 后照旧返回一个合法指针（不崩、不上屏），由 tact_ui_init 之后的一次读取暴露。
 // 每次 tact_ui_init 在 buildModel 之前清零，所以它描述的是“本次构建”。
-enum ModelFault : uint8_t
+enum ModelFault : uint16_t
 {
   MF_NONE = 0,
   MF_ITEMS = 1,    // 菜单项池满：后续项全部落到垃圾桶槽，彼此字段互相覆盖
   MF_LEAVES = 2,   // 叶子表满：该行不进表（开关弹簧不跟随、resetAll 漏掉它）
   MF_SWSPRING = 4, // 开关弹簧池满：溢出项共用两根备用弹簧，切一个会带着别人动
   MF_ACCCOUNT = 8, // 展开组构造非法：子项超上限（> CAP_ACC_KIDS）或参数为空
-  MF_OPTS = 16,    // 选项滚轮超过 3 项（opts 固定 3 槽）
-  MF_ACCMIX = 32,  // 展开组内 kind 混用（check 与 radio 同组，“互斥”会误清勾选）
-  MF_PUT = 64      // put() 目标数组容量不足（父项 + 子项放不下）
+  MF_OPTS = 16,    // 选项滚轮项数非法（cnt < 1 或 > CAP_OPTS）
+  MF_ACCMIX = 32,  // 展开组子项类型不对：混用 check/radio，或塞进非勾选行（如 K_ACT）
+  MF_PUT = 64,     // put() 目标数组容量不足（父项 + 子项放不下）
+  MF_ADJACENT = 128, // 展开组子项没有紧跟父项排在同一个 items 数组里（展开会错位）
+  MF_NUMRANGE = 256  // 数值行取值域非法（0<=min<max<=999、step>=1），已退回默认域
 };
-extern uint8_t g_modelFault;
+// uint16_t 而不是 uint8_t：故障位会继续加（128 邻接、256 数值域），8 位已经不够。
+// tact::modelFault() 返回 int，应用侧比较方式不受影响。
+extern uint16_t g_modelFault;
 
 // 导航层级栈：0 = 图标根。进入一层列表 push，返回时 pop；
 // 父层的 sel/cam 原样保留，回来时光标还停在原来那行。
@@ -398,23 +403,8 @@ inline int accOns(const Item *g)
 inline bool accRadio(const Item *g)
 {
   // 只嗅首项就够了：全是 K_RADIO 的组怎么挪还是单选组，真正危险的是 check 与
-  // radio 混用，那个由 newAcc() 检测并记 MF_ACCMIX。CAP_ACC_KIDS = 5 < 8，
-  // 所以下面的位图快照用 uint8_t 装得下。
+  // radio 混用，那个由 newAcc() 检测并记 MF_ACCMIX。
   return g && g->subCount > 0 && g->sub && g->sub[0] && g->sub[0]->kind == K_RADIO;
-}
-// 组内 on 的位图（位 i = sub[i]->on）。用于“退出时这一趟改没改”的比较：
-// 单选组归一后恒有一位、复选组按勾选数，一份代码两种组都适用。
-// 位图是 uint8_t，所以组内子项上限必须 <= 8；超了会漏位、比较恒等（“改过”判不出来）。
-static_assert(CAP_ACC_KIDS <= 8, "accOnBits 的位图是一个 uint8_t，组内子项上限不能超过 8");
-inline uint8_t accOnBits(const Item *g)
-{
-  uint8_t b = 0;
-  if (!g || !g->sub)
-    return 0;
-  for (int i = 0; i < g->subCount && i < CAP_ACC_KIDS; i++)
-    if (g->sub[i]->on)
-      b |= (uint8_t)(1u << i);
-  return b;
 }
 // 组内当前选中的子项下标（没有则为 -1）。单选组最多一个 on，故取第一个。
 inline int accSel(const Item *g)
@@ -500,7 +490,7 @@ void popup(float t, const R *from, float tw, float th, int sink, float shakeX, C
 // tact_menu.cpp —— 模型构造器、字符串、导航栈、页面表
 // 构造器是通用模型机制，留在引擎；具体菜单树由应用侧 buildModel 调用它们搭建。
 Item *mk(const char *n, Kind k);
-Item *newNum(const char *n, int v);
+Item *newNum(const char *n, int v, int min = 0, int max = 100, int step = 5);
 Item *newSw(const char *n, bool on);
 Item *newOpts(const char *n, const char **opts, int cnt);
 Item *newTime(const char *n, int h, int m);
@@ -508,8 +498,25 @@ Item *newGroup(const char *n, Item **sub, int cnt);
 Item *newAcc(const char *n, Item **sub, int cnt);
 Item *newCheck(const char *n, bool on);
 Item *newRadio(const char *n, bool on);
+// 动作行：OK 时调 fn（为空则落到 TACT_APP.onAct）。构造期不校验，见 runAct()。
+Item *newAct(const char *n, void (*fn)(Item *));
 // 展开组父行的计数文本 "n/5"（scratch 轮转缓冲，只在一帧内有效）。
 const char *accCount(const Item *g);
+// 动作行分派：项自带函数优先，其次 TACT_APP.onAct。输入相位同步调用，
+// 与 commit() 同规则（不要改模型/光标/层级；要提示用户走 tact_notify）。
+void runAct(Item *it);
+// 复选组的位图存取（单选组/单项不适用）：
+//   accBits(g)       位 i = sub[i]->on
+//   accBitOf(g, i)   单项查询（g 为空/下标越界返回 0）
+//   setAccBits(g, b, notify)  整组按位图写一次，末尾只回调一次（it = g）
+// 单选组一律返回 false/0：互斥由 selectRadio 负责，中间态位图对它没有意义。
+int accBits(const Item *g);
+int accBitOf(const Item *g, int i);
+bool setAccBits(Item *g, int b, bool notify);
+// 展开组布局校验：从 g_root 递归走一遍所有可达列表，检查每个 K_ACC 的子项是否
+// 真的紧跟在它后面（行位置按“父项下标 +1”算出）。摆错置 MF_ADJACENT —— 这类
+// 错误没有崩溃、只是展开后错位，靠肉眼看很难发现。在 buildModel 之后调一次。
+void verifyAdjacency();
 Item *newDlg(const char *title, const char *body, int kind, const char *ok, const char *cancel);
 void addLeaf(Item *it);
 void resetAll();
@@ -556,9 +563,9 @@ bool pushLevel(Item **items, int count);
 void popLevel();
 
 // 展开组开合的唯一入口（代替直接写 g_accOpen）：
-//   openGroup(g)     进组，顺手记下 g_accSnap 快照；
+//   openGroup(g)     进组，把“这一趟改没改”的脏标记清零；
 //   closeGroup(rep)  收起并把光标落回父行。rep=true 时留下待汇报标记，等行高
-//                    弹簧归零那一帧比较快照、调 TACT_APP.groupClosed；
+//                    弹簧归零那一帧读脏标记、调 TACT_APP.groupClosed；
 //                    rep=false 用于睡眠/换层（屏幕要黑或换内容，汇报没有意义）。
 void openGroup(Item *g);
 void closeGroup(bool report);

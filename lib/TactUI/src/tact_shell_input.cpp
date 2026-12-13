@@ -185,9 +185,9 @@ void step(int dir)
   else if (screen == SC_PANEL)
   {
     Item *it = cur();
-    // ±5 步进和 0..100 范围是面板的手感；写模型仍交给 setNum，判重与回调
-    // 只有一份实现（从前这里另抄了一遍 clampi，两处范围一旦不同就会打架）。
-    const int n = clampi(it->v - dir * 5, 0, 100);
+    // 步进与范围读项自己的域（num() 的 min/max/step）：写模型仍交给 setNum，
+    // 判重与回调只有一份实现（从前这里另抄了一遍 clampi，两处范围一旦不同就会打架）。
+    const int n = clampi(it->v - dir * it->vstep, it->vmin, it->vmax);
     if (n == it->v)
     {
       nudge.v += -dir * 90;
@@ -236,6 +236,8 @@ static void confirm()
     }
     else if (c->kind == K_INFO)
       say(c->info ? c->info : c->n, c->icon);
+    else if (c->kind == K_ACT)
+      runAct(c); // 图标页也能挂动作行：把按键交出去，层级不动
     else if (c->kind == K_OFF)
       sleepNow();
     else
@@ -337,6 +339,13 @@ static void confirm()
       spin = 0;
       return;
     }
+    if (it->kind == K_ACT)
+    {
+      // 动作行：把“用户按了 OK”交出去。层级/光标都不动，提示由应用自己决定
+      // （tact_notify 入队，或者改数据让界面下一帧自己读）。
+      runAct(it);
+      return;
+    }
     if (it->kind == K_INFO)
     {
       say(it->info ? it->info : it->n, it->icon);
@@ -360,14 +369,11 @@ static void confirm()
     }
     else if (it->kind == K_RADIO)
     {
-      // 单选：组内互斥，选中即“这一项变成唯一选中态”。已经选中的项再按 OK
-      // 不是取消（单选组不允许空），所以直接返回——顺带保证不会重复回调。
-      // 互斥搬动交给 selectRadio()：程序侧 setIndex() 用的是同一份实现，
-      // 所以“用户点”和“程序设”的动画/回调完全一致。
-      if (it->on)
-        return;
-      selectRadio(it);
-      commit(it);
+      // 组内：点中即“这一项变成唯一选中态”，再按已选项不是取消（单选组不允许空），
+      // setOn 会直接返回 false。互斥搬动、判重、回调都在 setOn/selectRadio 里，
+      // 与程序侧 setIndex() 共用同一份实现，所以“用户点”和“程序设”完全一致。
+      // 单独放的单选行没有组可互斥，OK 就是切换（与复选行同语义）。
+      setOn(it, !it->on, true);
     }
   }
 }

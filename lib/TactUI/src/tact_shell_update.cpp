@@ -292,7 +292,12 @@ static void updateSampling(float dt, Item *it)
   if (it->kind == K_OPTS)
     wheel.t = (float)it->i;
   show.t = (screen == SC_BOOT || screen == SC_SLEEP) ? 0.f : 1.f;
-  bar.t = it->kind == K_NUM ? (float)it->v : 0.f;
+  // 进度条按项的取值域归一成 0..100：默认域 0..100 时 100*(v-0)/(100-0) 与 v
+  // 逐位相等（整数结果在 float 里可精确表示），所以冻结画面一个像素都不动；
+  // 换了 min/max 之后条长也仍然是对的。
+  bar.t = it->kind == K_NUM
+              ? 100.f * (float)(it->v - it->vmin) / (float)(it->vmax - it->vmin)
+              : 0.f;
 }
 
 // 相位 6：开关弹簧、瞬时反馈目标、浮窗进度目标、吸附放宽。
@@ -345,7 +350,8 @@ static void updateFeedback(bool plain)
       Item *gone = g_accLeaving;
       g_accLeaving = 0; // 先清再回调：回调里再展开别的组也不会被这一次覆盖
       if (TACT_APP.groupClosed)
-        TACT_APP.groupClosed(gone, accOnBits(gone) != g_accSnap);
+        TACT_APP.groupClosed(gone, g_accDirty != 0);
+      g_accDirty = 0;
     }
   }
   // 子窗滚动：光标越出 3 行窗口就跟着走，与参考稿的 ks 弹簧同步。

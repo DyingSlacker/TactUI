@@ -71,6 +71,22 @@
 
 纯重构要求 `ALL` + 全部 `SEG` + `TAIL` 逐项一致；功能/视觉改动必须记录“哪几段变了、为什么”，同步更新本节基线并追加 CHANGELOG。基线值不接受“只更新 ALL”。
 
+### 9. 扩展点：加东西不用改引擎
+
+库的价值一半在“能做什么”，另一半在“加新的要改多少代码”。下面这些都不碰内核：
+
+| 想做的 | 怎么加 |
+| --- | --- |
+| 按 OK 执行我的函数 | `tact::action("NAME", fn)` 挂一行（`K_ACT`）；不想逐行挂函数就只填 `TactApp.onAct` 一处集中分派 |
+| 0..30 的音量、0..999 的阈值 | `tact::num("X", v, min, max, step)` —— 步进、进度条归一、夹取全按这一份域走 |
+| 5 项以上的选项滚轮 | `tact::opts(n, list, cnt)`，项数由 `cnt` 给（文字数组需长期有效） |
+| 复选组落盘/恢复 | `tact::bits(g)` / `tact::setBits(g, b)`（数量相同、组合不同也分得清） |
+| 新的菜单页 | 只写 `src/demo_app.cpp` 一份内容文件，引擎与平台层不动 |
+
+**布局约束只剩一条**：展开组的子项（`acc()` 的 kids）必须紧跟父项排在同一个
+`items` 数组里（行位置按“父项下标 +1”算）。`tact::put()` 代管它，摆错了
+`tact::modelFault()` 会返回 `MF_ADJACENT`（每次 `tact_ui_init` 末尾自动校验）。
+
 ## 硬件
 
 | 项 | 配置 |
@@ -97,12 +113,12 @@ tools目录下有配套自检程序，便于Agent自动检测UI与动画变化�
 
 | 文件 | 作用 |
 | --- | --- |
-| `capture_selftest.py` | 串口抓取自检输出：拉低 EN 复位、最多等 120 s，收到 `GROUP:` 后停止，默认写入脚本同目录的 `selftest_capture_latest.txt`；`-p/--port` 指定串口（缺省取 `TACT_PORT`，再缺省 `COM4`），`-o/--out` 指定输出路径 |
+| `capture_selftest.py` | 串口抓取自检输出：拉低 EN 复位、最多等 120 s，收到 `ACT:`（最后一段）后停止，默认写入脚本同目录的 `selftest_capture_latest.txt`；`-p/--port` 指定串口（缺省取 `TACT_PORT`，再缺省 `COM4`），`-o/--out` 指定输出路径 |
 | `selftest_baseline.txt` | 库拆分前的冻结基线（原始单文件引擎），零差异比对的起点 |
 | `selftest_capture.txt` | 内核/平台层拆分完成后的抓取；与 baseline 的 33 个哈希逐字节一致 |
 | `selftest_capture_B.txt` | 内容反转（菜单/图标/页面迁入 `src/demo_app.cpp`、经 `TactApp` 读取）后的抓取；除恢复 `K_TIME` 默认时间 7:30 外与上一阶段一致 |
 | `selftest_capture_C.txt` | 便捷 API 收口（`tact::setInput`、`tact::` 构造器等）后的抓取；与 `_B` 逐字节相同 |
-| `selftest_capture_latest.txt` | 当前基线：六个自检脚本的全部 `SEG/ALL/TAIL` 值（含展开组 `ASEG/AALL`），回归时直接与此文件比对 |
+| `selftest_capture_latest.txt` | 当前基线：主脚本 + 九个功能脚本（NEST/SWITCH/WIDGET/TOAST/DIALOG/ACC/RADIO/SET+FAULT/TOASTW/GROUP/ACT）的全部 `SEG/ALL/TAIL` 与证据行，回归时直接与此文件比对 |
 
 抓取流程：以 `-DTACT_SELFTEST=1` 编译烧录后运行
 `python tools/capture_selftest.py -p COM4`，再逐段对照 `selftest_capture_latest.txt`。

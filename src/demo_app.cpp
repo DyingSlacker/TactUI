@@ -40,7 +40,14 @@ static int chartY(float v) { return JR(clampf(40.f - (v - 24.6f) * 11.f, 20.f, 6
 static Item *g_bright, *g_volume, *g_vibrate, *g_timer, *g_motion, *g_wireless, *g_invert, *g_autoSleep, *g_calm;
 static Item *g_erase; // ERASE 对话框：确认后复位全部设置
 static Item *g_dlgSub[4]; // 对话框变体演示（完成/询问/警告/错误），自检脚本也用它
-static Item *g_displaySub[7], *g_soundSub[9], *g_systemSub[8], *g_timeSub[2];
+static Item *g_displaySub[7], *g_soundSub[9], *g_systemSub[10], *g_timeSub[2];
+#if TACT_SELFTEST
+// 只建不挂的动作行与数值行：自检固件的菜单树是冻结的（加一行就改像素），
+// 所以新机制用“构造出来但不上屏”的项来验，见 ACT 段。
+static Item *g_actFn, *g_actNull, *g_rng;
+#endif
+// 动作行的回调（定义在 appChanged 附近）：buildModel 里要拿它的地址。
+static void appBeep(Item *it);
 static Item *g_theme;  // 单选组（THEME → DARK/LIGHT/AUTO）
 static Item *g_alerts; // 复选组（ALERTS → 5 个勾选项），自检校验复选组文案
 #if TACT_SELFTEST
@@ -50,6 +57,7 @@ static int g_changes = 0;
 static int g_restores = 0; // restored() 被调了几次：批量恢复只应报一次
 static int g_groups = 0;      // groupClosed() 被调了几次
 static int g_groupChanges = 0; // 其中“这一趟真的改过”的次数
+static int g_acts = 0;        // 动作行被触发的次数（含集中兜底）
 #endif
 
 static void buildModel()
@@ -163,7 +171,9 @@ static void buildModel()
   }
   g_systemSub[6] = newGroup("TOAST", toastSub, 4);
   g_systemSub[7] = newGroup("DIALOG", g_dlgSub, 4);
-  g_root[3] = newGroup("SYSTEM", g_systemSub, 8);
+  // 动作行演示：按 OK 直接调 appBeep（不换层、不弹固定文案，由应用自己决定反馈）。
+  g_systemSub[8] = tact::action("BEEP", appBeep);
+  g_root[3] = newGroup("SYSTEM", g_systemSub, 9);
 #endif
   g_root[4] = chart;
   g_root[5] = newGroup("TIME", g_timeSub, 2);
@@ -207,6 +217,15 @@ static void buildModel()
   invert->user = "invert";
   g_theme->user = "theme";
   g_vibrate->user = "vibrate";
+
+#if TACT_SELFTEST
+  // 移到所有可见项之后建：池下标不挪，冻结段的像素与探针因此完全不受影响。
+  // g_actFn 自带函数、g_actNull 没有（走 TactApp.onAct 兜底）；
+  // g_rng 是自定义取值域的数值行（0..999 步进 10）。
+  g_actFn = tact::action("PING", appBeep);
+  g_actNull = tact::action("PONG", 0);
+  g_rng = tact::num("RNG", 500, 0, 999, 10);
+#endif
 }
 
 // 冷启动数据复位：填充采样缓冲、初始化主页大数字、复位采样计数。
@@ -364,6 +383,32 @@ static void appGroupClosed(const Item *g, bool changed)
   if (!g || !changed) // 先判空再判 changed：groupText 会解引用 g
     return;
   tact_notify(groupText(g), TACT_TOAST_CHECK);
+#endif
+}
+
+// 动作行（K_ACT）：按 OK 时被引擎调用，在输入相位同步发生——和 changed 一样，
+// 这里只做副作用，不改模型/光标/层级；要提示用户走 tact_notify()（入队）。
+// demo 用它在 SYSTEM 末尾挂了个 BEEP 行：按一下弹一条 "BEEP"。
+static void appBeep(Item *it)
+{
+#if TACT_SELFTEST
+  if (it)
+    g_acts++; // 自检不弹：toast 会盖住后续帧，像素就不再是纯绘制结果
+  (void)it;
+#else
+  tact_notify(it ? it->n : "ACT", TACT_TOAST_CHECK);
+#endif
+}
+// 集中兜底：项自己没带 act 函数时才走到这里。真实项目在这里按 user 分派
+// （打日志、上报、执行命令），比给每一行都挂一个函数更省事。
+static void appAct(const Item *it)
+{
+#if TACT_SELFTEST
+  if (it)
+    g_acts++;
+  (void)it;
+#else
+  tact_notify(it ? it->n : "ACT", TACT_TOAST_NONE);
 #endif
 }
 
@@ -786,6 +831,7 @@ const TactApp TACT_APP = {
     appChanged,
     appRestored,
     appGroupClosed,
+    appAct, // K_ACT 的集中兜底（项没带函数时才走到）
 };
 
 #if TACT_SELFTEST
@@ -800,6 +846,13 @@ int tact_demo_group_changes() { return g_groupChanges; }
 const char *tact_demo_group_text(const Item *g) { return groupText(g); }
 // 仅自检固件：复选组的同一份文案（单选报“组名 选中项”，复选报“组名 勾/总”）。
 const char *tact_demo_alerts_text() { return groupText(g_alerts); }
+// 仅自检固件：动作行（ACT 段验证分派与兜底两条路径）。
+Item *tact_demo_act(int which) { return which ? g_actNull : g_actFn; }
+int tact_demo_acts() { return g_acts; }
+// 仅自检固件：自定义取值域的数值行（ACT 段验证 setNum 按域夹取）。
+Item *tact_demo_rng() { return g_rng; }
+// 仅自检固件：复选组（ACT 段验证 bits/setBits）。
+Item *tact_demo_alerts() { return g_alerts; }
 // 仅自检固件：把几个设置项交给脚本，验证写入门面（tact::setIndex/setOn/setNum）。
 Item *tact_demo_theme() { return g_theme; }
 Item *tact_demo_invert() { return g_invert; }

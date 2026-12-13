@@ -164,13 +164,14 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
     // OPTS/TIME/NUM 的右侧值都是同一套右对齐绘制，先选字符串再画一次。
     // 每种 kind 仍只调用一次 clockText/intStr，字符串缓冲轮转顺序不变。
     const char *rv = 0;
-    if (m->kind == K_OPTS)
-      rv = m->opts[m->i];
+    if (m->kind == K_OPTS && m->opts && m->optc > 0)
+      rv = m->opts[clampi(m->i, 0, m->optc - 1)];
     else if (m->kind == K_TIME)
       rv = clockText(m->time);
     else if (m->kind == K_NUM)
       rv = intStr(m->v);
-    if (m->kind == K_GROUP || m->kind == K_INFO)
+    // 动作行也画 ">"：它和分组/提示行一样“按下去会发生点什么”，视觉上给同一提示。
+    if (m->kind == K_GROUP || m->kind == K_INFO || m->kind == K_ACT)
       text(">", x + 116, y + 4, 1, 1, f);
     if (m->kind == K_ACC)
     {
@@ -629,7 +630,8 @@ static void drawExpandCard(Item *it, float x, float y, float w, float h, int sin
   // K_RADIO 必须在这张表里：展开/收起期间选中行由卡片绘制（drawList 会跳过它），
   // 少了它，选中的那一行在开合途中圆环会整个消失几百毫秒。
   if (it->kind == K_SWITCH || it->kind == K_CHECK || it->kind == K_RADIO ||
-      it->kind == K_GROUP || it->kind == K_ACC || it->kind == K_INFO)
+      it->kind == K_GROUP || it->kind == K_ACC || it->kind == K_INFO ||
+      it->kind == K_ACT)
   {
     const int sdx = DX, sdy = DY;
     DX = DY = 0; // 行内开关/箭头不跟 SINK 位移，和 drawList 的取位保持一致

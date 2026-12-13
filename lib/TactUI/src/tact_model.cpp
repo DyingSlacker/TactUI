@@ -13,7 +13,10 @@
 namespace tact {
 
 Item *item(const char *n, Kind k) { return tacti::mk(n, k); }
-Item *num(const char *n, int v) { return tacti::newNum(n, v); }
+Item *num(const char *n, int v, int min, int max, int step)
+{
+  return tacti::newNum(n, v, min, max, step);
+}
 Item *sw(const char *n, bool on) { return tacti::newSw(n, on); }
 Item *opts(const char *n, const char **options, int cnt) { return tacti::newOpts(n, options, cnt); }
 Item *time(const char *n, int h, int m) { return tacti::newTime(n, h, m); }
@@ -21,6 +24,7 @@ Item *group(const char *n, Item **sub, int cnt) { return tacti::newGroup(n, sub,
 Item *acc(const char *n, Item **sub, int cnt) { return tacti::newAcc(n, sub, cnt); }
 Item *check(const char *n, bool on) { return tacti::newCheck(n, on); }
 Item *radio(const char *n, bool on) { return tacti::newRadio(n, on); }
+Item *action(const char *n, void (*fn)(Item *)) { return tacti::newAct(n, fn); }
 Item *radioGroup(const char *n, Item **sub, const char **labels, int cnt, int defIdx)
 {
   return radioGroup(n, sub, labels, 0, cnt, defIdx); // 无值表：值就是下标
@@ -70,6 +74,10 @@ bool setIndexQuiet(Item *g, int i) { return tacti::setIndex(g, i, false); }
 // 应用在 restored() 里只“重读”，在 changed(nullptr) 里是“复位，要写回存储”。
 void restoreDone() { tacti::notifyRestored(); }
 int getIndex(const Item *g) { return tacti::accSel(g); }
+int bits(const Item *g) { return tacti::accBits(g); }
+bool bitsOf(const Item *g, int i) { return tacti::accBitOf(g, i) != 0; }
+bool setBits(Item *g, int b) { return tacti::setAccBits(g, b, true); }
+bool setBitsQuiet(Item *g, int b) { return tacti::setAccBits(g, b, false); }
 int value(const Item *it) { return tacti::itemValue(it); }
 bool setValue(Item *it, int v) { return tacti::itemSetValue(it, v, true); }
 bool setValueQuiet(Item *it, int v) { return tacti::itemSetValue(it, v, false); }

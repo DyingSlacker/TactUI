@@ -61,9 +61,12 @@ void tact_ui_init()
   // 单选组不变式：默认值写错（两项 true / 全 false）在这里兜住。demo 的 THEME
   // 恰好一项选中 → 本次调用不改任何字段，冻结哈希不受影响。
   normalizeRadios();
+  // 展开组布局校验：子项没紧跟父项的话展开会错位（没有崩溃，只是“看着不对”）。
+  // 这一步只读不写，摆对了就是空转，摆错了置 MF_ADJACENT 让调用方查得出来。
+  verifyAdjacency();
   g_accOpen = 0;
   g_accLeaving = 0;
-  g_accSnap = 0;
+  g_accDirty = 0;
   accScroll.reset(0.f);
   camGlide = false;
   g_depth = 0;

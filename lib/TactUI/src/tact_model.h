@@ -49,7 +49,11 @@ enum Kind : uint8_t
   // 单选行：与 K_CHECK 同款布局（9×9），面改成圆环 + 圆心点。同一组内互斥——
   // 选中一项会把同组其它项清零，所以组内**恒有且只有一项**是选中态。
   // 状态同样落在 on 上（复用开关的 a/b 弹簧做圆心动画），父行计数显示“第几项/总数”。
-  K_RADIO
+  K_RADIO,
+  // 动作行：按 OK 直接调应用给的函数（Item::act；为空则落到 TactApp.onAct）。
+  // 与 K_INFO 的区别：INFO 是“显示一句固定文案”，ACT 是“执行我的代码”。
+  // 不换层、不弹提示、不参与 resetAll —— 它只是把“用户按了 OK”这件事交出去。
+  K_ACT
 };
 
 // 菜单项。字段含义与内核完全相同；a/b 是引擎内部弹簧指针，应用侧不必读写。
@@ -65,8 +69,15 @@ struct Item
   int v = 0, defv = 0;
   bool hasDef = false;
   bool on = false;
+  // K_NUM 的取值域与步进：setNum 按它夹取，面板按 vstep 步进、进度条按
+  // (v-min)/(max-min) 归一。vmax 上限 999 是因为数值面板只有 3 个滚动数字槽；
+  // 构造期越界置 MF_NUMRANGE 并退回 0..100/5，不会建出一个画不出来的项。
+  int16_t vmin = 0, vmax = 100;
+  uint8_t vstep = 5;
   tacti::Spring *a = 0, *b = 0;
-  const char *opts[3] = {0, 0, 0};
+  // 选项文字表（K_OPTS）：**调用方的数组必须长期有效**（static 或字面量数组），
+  // 引擎只存指针、不复制。项数由 optc 给出，不再有“固定 3 槽”的上限。
+  const char **opts = 0;
   int optc = 0, i = 0; // i 是当前选项下标；构造值恒为 0（选项无初值参数）
   int time[2] = {0, 0};
   int deftime[2] = {0, 0}; // K_TIME 的默认时分，resetAll 据此复位
@@ -84,11 +95,17 @@ struct Item
   // it->n 是显示文案，改文案就把存储 key 弄坏了；user 才是身份。
   // 构造后自己挂：g_theme->user = "theme";
   const void *user = 0;
+  // K_ACT 的动作函数（可空）。按 OK 时先调它；为空则落到 TactApp.onAct。
+  // 传进来的是本项本身，应用据此读 n/user 等字段。
+  void (*act)(Item *it) = 0;
 };
 
 // 模型构造器（薄封装，转发内核实现）。从静态池分配，需在 buildModel 内调用。
 Item *item(const char *n, Kind k);
-Item *num(const char *n, int v);
+// 数值行：min/max/step 决定面板的步进、进度条归一与 setNum 的夹取范围。
+// 默认 0..100 步进 5（历史行为）。约束 0 <= min < max <= 999 且 step >= 1，
+// 违反时置 MF_NUMRANGE 并退回默认值（面板只有 3 个数字槽，画不出 4 位数）。
+Item *num(const char *n, int v, int min = 0, int max = 100, int step = 5);
 Item *sw(const char *n, bool on);
 Item *opts(const char *n, const char **options, int cnt);
 Item *time(const char *n, int h, int m);
@@ -98,8 +115,12 @@ Item *group(const char *n, Item **sub, int cnt);
 Item *acc(const char *n, Item **sub, int cnt);
 // 复选行：方形面开关，切换不弹 toast。可单独存在，也可作为 acc 的子项。
 Item *check(const char *n, bool on);
-// 单选行：圆环面。放进 acc() 后自动成为单选组（互斥）；单独放时只表示“被选中”。
+// 单选行：圆环面。放进 acc() 后自动成为单选组（互斥、不允许全空）；
+// 单独放时就是个“选中标记”，可以再按一次取消（与复选行同语义，只是面不同）。
 Item *radio(const char *n, bool on);
+// 动作行：按 OK 调 fn(it)（fn 为空则交给 TactApp.onAct）。不换层、不弹提示、
+// 不参与 resetAll。清单里任何位置都可以放，是应用往菜单里挂“命令”的口子。
+Item *action(const char *n, void (*fn)(Item *));
 // 带语义值的版本：vals[i] 是第 i 项的“值”（落盘/上报用这个，不用下标）。
 // 这个重载与上一个只差一张值表，位置在 labels 之后，避免与 cnt 混淆。
 Item *radioGroup(const char *n, Item **sub, const char **labels, const int *vals, int cnt,
@@ -180,11 +201,32 @@ int value(const Item *it);
 bool setValue(Item *it, int v);
 bool setValueQuiet(Item *it, int v);
 
+// ---------------------------------------------------------------------------
+// 复选组：位图存取（只对“复选组”有意义）。
+//
+// 为什么不能只靠 value/setValue：复选组的结果是一组勾选的**组合**，而 value()
+// 给的是“勾了几项”——勾 AC 和勾 BC 数量相同、组合不同，分不出来；setValue 也
+// 无法反向恢复。所以复选组落盘存位图，单选组/单项照旧用 value()。
+//
+//   int b = tact::bits(g);      // 位 i = g->sub[i]->on
+//   tact::setBits(g, b);        // 按位图整组写一次，末尾只回调一次（it = g）
+//   tact::bitsOf(g, 2)          // 单项查询
+//
+// 单选组调 setBits 返回 false（互斥由 setIndex 负责，中间态位图对它没意义）。
+// setBits 与 setIndex 一样：先整批写模型，最后回调一次。配合 setBitsQuiet +
+// restoreDone() 就是复选组的开机恢复路径。
+// ---------------------------------------------------------------------------
+int bits(const Item *group);
+bool bitsOf(const Item *group, int i);
+bool setBits(Item *group, int bits);
+bool setBitsQuiet(Item *group, int bits);
+
 // 单选组当前选中下标（0 起），-1 = 未选中。等价于引擎内部的 accSel()。
 int getIndex(const Item *group);
 // 模型构造期的容量/一致性故障位，0 = 正常。在 tact_ui_init() 之后读一次：
-// 菜单项池满 1 / 叶子表满 2 / 开关弹簧池满 4 / 展开组构造非法 8 / 选项超 3 项 16 /
-// 展开组混用 32 / put 容量不足 64。非 0 说明这份菜单树已经和代码意图不一致了
+// 项池满 1 / 叶子表满 2 / 开关弹簧池满 4 / 展开组构造非法 8 / 选项数非法 16 /
+// 展开组混用 32 / put 容量不足 64 / 展开组子项与父项不相邻 128 / 数值域非法 256。
+// 非 0 说明这份菜单树已经和代码意图不一致了
 // （构造器会兜底，但兜底的代价是“某一项共用别人的槽”或“某一行永远不出现”）。
 int modelFault();
 

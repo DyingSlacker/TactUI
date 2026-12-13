@@ -32,7 +32,7 @@ extern const float BOUNCE;
 
 // 容量上限集中声明：编译期断言保证模型构建不会越界，运行期写入再加一道保护，
 // 避免后续扩展菜单时悄悄踩坏相邻静态数据。
-// 实测（native-check/count.exe）：items 48 / leaves 37 / 开关弹簧 30 / 弹簧 93。
+// 实测（native-check/count.exe）：items 49 / leaves 37 / 开关弹簧 30 / 弹簧 93。
 // 每次扩菜单先跑一遍 count，再回填这里的数字，别靠心算。
 // 根图标数：g_root 数组与栈底 lvl().count 共用，免得 8 这个数字散在三个文件里。
 const int ROOT_COUNT = 8;
@@ -41,8 +41,11 @@ const int CAP_LEAVES = 44;
 const int CAP_SWITCH_SPRINGS = 32;
 // 展开组子项上限：ALERTS 用满 5 项；高度弹簧按 kidIdx 共用（同一时刻只展开一个组）。
 const int CAP_ACC_KIDS = 5;
+// 选项滚轮项数上限：只是“防止误传一个巨大数字”的护栏（滚轮是整列滚动、超出的
+// 部分被裁剪带切掉，几十项既没意义也拖帧）。文字数组按指针存，不占项池。
+const int CAP_OPTS = 12;
 const int CAP_SPRINGS = 96; // 实注 93（含 dimS、5 个展开行弹簧、子窗滚动、开关弹簧 30），留 3 个余量
-static_assert(CAP_ITEMS >= 48, "CAP_ITEMS 不足：菜单模型会越界");
+static_assert(CAP_ITEMS >= 49, "CAP_ITEMS 不足：菜单模型会越界");
 static_assert(CAP_LEAVES >= 37, "CAP_LEAVES 不足：扁平菜单会越界");
 static_assert(CAP_SWITCH_SPRINGS >= 30, "CAP_SWITCH_SPRINGS 不足：开关弹簧会越界");
 static_assert(CAP_SPRINGS >= 93, "CAP_SPRINGS 不足：弹簧注册表会越界");

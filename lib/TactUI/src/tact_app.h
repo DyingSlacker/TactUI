@@ -82,7 +82,9 @@ struct TactApp
 
   // 展开组收起**落定**后调用（五根行高弹簧归零那一帧，约在 BACK 后 .2s）：
   //   g       = 刚收起的组；
-  //   changed = 这一趟组内选择有没有真的变过（进组时的位图快照 vs 现在的值）。
+  //   changed = 这一趟组内有没有**发生过提交**（进组时清零的脏标记）。进去看一眼
+  //             又出来是 false；A→B→A 也是 true —— 用户确实动过，此时汇报“现在
+  //             是什么”（回到 A）比汇报“什么都没发生”更诚实。
   //
   // 为什么需要它：单选/复选的结果本质是“组里最终是什么”，逐项弹提示会把中间
   // 状态当成结果，还会打断连续调参（弹窗是模态的，按键全被吞 1.2s）。离开时
@@ -94,6 +96,15 @@ struct TactApp
   // tact_notify()（入队），不要 say()（回调在 update 相位里，直接弹等于重入）。
   // 可以不实现（空指针）——此时这条路径完全静默，行为与旧版一致。
   void (*groupClosed)(const tact::Item *g, bool changed);
+
+  // K_ACT 动作行的集中兜底：项自己带了 act 函数时直接调它，没带才落到这里。
+  // 想“所有动作都走一个地方”（统一打日志、统一上报、按 user 分派）就填它。
+  // 与 changed 同一相位、同一套规矩：不要改模型/光标/层级；要提示用户走
+  // tact_notify()。可以不实现（空指针）——此时没带函数的动作行按下无反应。
+  //
+  // 注意本表是**追加式**的：新字段一律加在末尾，别插在中间。按位置初始化的
+  // 列表里插一个同类型字段不会报错，只会让后面整串静默错位。
+  void (*onAct)(const tact::Item *it);
 };
 
 extern const TactApp TACT_APP;
@@ -102,7 +113,7 @@ extern const TactApp TACT_APP;
 // 中间插一个同类型函数指针不会报错，而是让后面整串静默错位——症状是“某个钩子
 // 被隔壁函数顶掉”，而且只有到那一页才看得见。把字段数钉死，加字段就必须同时
 // 改这张表和断言。
-static_assert(sizeof(TactApp) == 22 * sizeof(void *),
+static_assert(sizeof(TactApp) == 23 * sizeof(void *),
               "TactApp 字段数变了：同步更新 demo_app.cpp 的 TACT_APP 初始化列表与本断言");
 
 } // namespace tacti

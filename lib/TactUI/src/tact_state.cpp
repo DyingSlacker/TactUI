@@ -46,10 +46,10 @@ Spring accScroll(0, .30f, .76f);
 // 相机滑行标志（见 tact_internal.h）：布局跳变期间临时换成近临界阻尼。
 bool camGlide = false;
 Item *g_accOpen = 0;
-// 待汇报的收起组 + 进组快照（见 tact_internal.h）。两个都是标量，没有指针悬挂
-// 问题：g_accLeaving 指向的 Item 在静态池里，换层不会让它失效。
+// 待汇报的收起组 + 本次进组以来的“脏”标记（见 tact_internal.h）。两个都是标量，
+// 没有指针悬挂问题：g_accLeaving 指向的 Item 在静态池里，换层不会让它失效。
 Item *g_accLeaving = 0;
-uint8_t g_accSnap = 0;
+uint8_t g_accDirty = 0;
 
 Slot slots[3];
 Slot hslots[4];
@@ -58,7 +58,7 @@ Spring *g_springs[CAP_SPRINGS];
 int g_nsprings = 0;
 // 提交回调的累计次数（冷启动清零）：自检用它证明“一次变化只回调一次”。
 int g_changeCalls = 0;
-uint8_t g_modelFault = 0;
+uint16_t g_modelFault = 0;
 
 uint8_t fb[128 * 64];
 int clipL = 0, clipR = 128, clipTop = 0, clipBottom = 64;

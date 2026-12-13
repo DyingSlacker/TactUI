@@ -46,6 +46,11 @@ int tact_demo_groups();
 int tact_demo_group_changes();
 const char *tact_demo_group_text(const tact::Item *g);
 const char *tact_demo_alerts_text();
+void runAct(tact::Item *it); // 引擎侧动作行分派（tact_menu.cpp）
+tact::Item *tact_demo_act(int which);
+int tact_demo_acts();
+tact::Item *tact_demo_rng();
+tact::Item *tact_demo_alerts();
 }
 namespace {
 struct SelftestEv { int f; TactKey k; bool down; };
@@ -518,6 +523,59 @@ static void runAccScript()
                 parentHits, lagFrames, spreadMax);
 }
 
+// 动作行 / 取值域 / 复选组恢复：纯模型段（布局、按键、像素都不碰）。
+//
+// 为什么不上屏：自检固件的菜单树是冻结的，往任何一层挂一行就改像素基线。
+// 所以 buildModel 在自检固件里“只建不挂”了三个项（g_actFn / g_actNull / g_rng），
+// 这里直接调引擎的 runAct() 验分派与兜底两条路径；按键路由（列表与图标页按 OK
+// 落到 K_ACT）由 PC 端 native-check/entry_act.exe 覆盖——那边是正常固件的树，
+// SYSTEM 末尾真的挂着 BEEP 行。
+static void runActScript()
+{
+  tact_ui_init();
+  tact::Item *a1 = tacti::tact_demo_act(0); // 自带 act 函数
+  tact::Item *a2 = tacti::tact_demo_act(1); // 没有函数 → 落到 TactApp.onAct
+  const int actBase = tacti::tact_demo_acts();
+  tacti::runAct(a1);
+  tacti::runAct(a2);
+  tacti::runAct(0); // 空项：什么都不发生（防御路径）
+  const int actDone = tacti::tact_demo_acts();
+  // 动作行没有“值”：读恒 0、写恒 false（它不参与存档，也不该参与）
+  const bool actOk = actBase == 0 && actDone == 2 && tact::value(a1) == 0 &&
+                     !tact::setValue(a1, 1);
+
+  // 数值行的取值域：0..999 步进 10、构造值 500。setNum 按同一个域夹取，
+  // 越界不报错而是夹到边界（与面板在同一行上的行为一致）。
+  tact::Item *rg = tacti::tact_demo_rng();
+  const bool n0 = tact::setNum(rg, 500);  // 同值：不回调、返回 false
+  const bool n1 = tact::setNum(rg, 505);  // 域内：接受（5 不是 10 的倍数也照样接受）
+  const bool n2 = tact::setNum(rg, 1500); // 超上界：夹到 999
+  const bool n3 = tact::setNum(rg, -40);  // 超下界：夹到 0
+  const int vEnd = tact::value(rg);
+  tact::setNumQuiet(rg, 500);             // 复原（静默批）
+  const bool rangeOk = !n0 && n1 && n2 && n3 && vEnd == 0 && tact::value(rg) == 500;
+
+  // 复选组：value() 只给“勾了几项”，bits() 给的是完整组合。
+  // demo 的 ALERTS 默认 TEMP + WIFI = 0b101（2 项），两个数量相同的不同组合
+  // （0b101 与 0b110）value() 一样、bits() 不一样——这正是位图存在的理由。
+  tact::Item *al = tacti::tact_demo_alerts();
+  const int b0 = tact::bits(al);
+  const bool s1 = tact::setValue(al, 3);   // 复选组不支持“按数量写”：拒绝
+  const bool s2 = tact::setBits(al, 0x06); // 换成 BATTERY + WIFI（数量仍是 2）
+  const int b1 = tact::bits(al);
+  const int c1 = tact::value(al);
+  tact::setBitsQuiet(al, b0); // 复原
+  tact::restoreDone();
+  const bool bitsOk = b0 == 5 && !s1 && s2 && b1 == 6 && c1 == 2 && tact::bits(al) == 5 &&
+                      tact::bitsOf(al, 2) == 1 && tact::bitsOf(al, 1) == 0 &&
+                      !tact::setBits(al, b0); // 同值：不回调
+  const int fault = tact_selftest_model();
+  const bool ok = actOk && rangeOk && bitsOk && fault == 0;
+  Serial.printf("ACT:%s(act=%d->%d,n=%d,%d,%d,%d,v=%d,bits=%d->%d,c=%d,set=%d,%d,rest=%d,fault=%d)\r\n",
+                ok ? "OK" : "FAIL", actBase, actDone, n0, n1, n2, n3, vEnd, b0, b1, c1, s1, s2,
+                tact::bits(al), fault);
+}
+
 // 单选组脚本：第七段独立脚本（RSEG/RALL），覆盖 DISPLAY → THEME 的圆环单选组：
 // 组内恒有且只有一项选中（互斥）、父行计数报“第几项/总数”、光标落在非选中项上
 // 按 OK 会搬走选中态、重复按同一项不回调（单选不允许空）、收起同 ALERTS。
@@ -917,6 +975,7 @@ static void runSelftest()
   runFaultScript();
   runToastWidthScript();
   runGroupScript();
+  runActScript();
   for (;;) vTaskDelay(1);
 }
 } // namespace

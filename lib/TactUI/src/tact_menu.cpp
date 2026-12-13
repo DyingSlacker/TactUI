@@ -19,6 +19,9 @@ int g_nitems = 0;
 static Item g_faultItem;
 // 开关弹簧的备用池：溢出项共用它们（a/b 仍是两根，前导/跟随的相位差保住）。
 static Spring g_faultA, g_faultB;
+// 选项表兜底：绘制端会读 opts[0]，空表时挂这张内含空串的静态表。
+// mk() 里就挂上，所以用 tact::item(n, K_OPTS) 绕过 newOpts 也不会空解引用。
+static const char *kEmptyOpts[1] = {""};
 
 Item *mk(const char *n, Kind k)
 {
@@ -36,12 +39,30 @@ Item *mk(const char *n, Kind k)
   *it = Item();
   it->n = n;
   it->kind = k;
+  // 不经过 newOpts 的 K_OPTS（tact::item(n, K_OPTS)）也要有可读的文字表。
+  if (k == K_OPTS)
+  {
+    it->opts = kEmptyOpts;
+    it->optc = 1;
+  }
   return it;
 }
-Item *newNum(const char *n, int v)
+Item *newNum(const char *n, int v, int min, int max, int step)
 {
   Item *it = mk(n, K_NUM);
-  it->v = it->defv = v;
+  // 取值域：面板只有 3 个滚动数字槽，画不出 4 位数；进度条按 (v-min)/(max-min)
+  // 归一。非法域退回默认 0..100/5 并记一笔 —— 建一个“按下键屏上会缺一位”的项
+  // 比拒绝更糟，至少它还能跑。
+  if (min < 0 || max > 999 || min >= max || step < 1 || step > max - min)
+    g_modelFault |= MF_NUMRANGE;
+  else
+  {
+    it->vmin = (int16_t)min;
+    it->vmax = (int16_t)max;
+    it->vstep = (uint8_t)step;
+  }
+  // 初值夹进域内：否则开机第一帧进度条就顶到边界、面板第一步跳到别的数。
+  it->v = it->defv = clampi(v, it->vmin, it->vmax);
   it->hasDef = true;
   return it;
 }
@@ -71,13 +92,25 @@ Item *newSw(const char *n, bool on)
 }
 Item *newOpts(const char *n, const char **opts, int cnt)
 {
+  // 文字表按指针存（调用方保证数组长期有效），所以不再有“固定 3 槽”的上限，
+  // 也不用逐项拷进 Item。空表/非法项数时挂一张内含空串的静态表：绘制端会读
+  // opts[0]，挂空指针就是一次空解引用。
+  if (!opts || cnt < 1)
+  {
+    g_modelFault |= MF_OPTS;
+    opts = kEmptyOpts;
+    cnt = 1;
+  }
+  else if (cnt > CAP_OPTS)
+  {
+    // 超上限只截断（保留前 CAP_OPTS 项），不整表丢掉：宁可少几项也别让这一行
+    // 变成空串，那看起来是“构造器完全没生效”。
+    g_modelFault |= MF_OPTS;
+    cnt = CAP_OPTS;
+  }
   Item *it = mk(n, K_OPTS);
-  if (cnt < 0 || cnt > 3)
-    g_modelFault |= MF_OPTS; // opts 固定 3 槽，公共 API 传入越界值会踩坏相邻字段
-  cnt = clampi(cnt, 0, 3);
+  it->opts = opts;
   it->optc = cnt;
-  for (int i = 0; i < cnt; i++)
-    it->opts[i] = opts[i];
   it->hasDef = true;
   return it;
 }
@@ -107,8 +140,17 @@ Item *newAcc(const char *n, Item **sub, int cnt)
   it->subCount = cnt;
   for (int k = 0; k < cnt; k++)
   {
-    // 组类型按首项嗅探（accRadio），组内混用 check/radio 会让“单选互斥”
-    // 把复选勾一起清掉。这种组没有合理解释，构造期就记一笔。
+    // 子项只允许两种“有勾选态的行”：复选（K_CHECK）与单选（K_RADIO）。
+    // 别的 kind 挂进来没有勾选态可报（accOns/accSel 会恒报 0/空），展开出来
+    // 就是几行点了没反应的行；混用 check/radio 还会让“单选互斥”把复选勾清掉。
+    // 两种都算“这组构造得不合语义”，构造期就记一笔（同一个故障位）。
+    if (!sub || !sub[k])
+    {
+      g_modelFault |= MF_ACCCOUNT;
+      continue;
+    }
+    if (sub[k]->kind != K_CHECK && sub[k]->kind != K_RADIO)
+      g_modelFault |= MF_ACCMIX;
     if (k > 0 && sub[k]->kind != sub[0]->kind)
       g_modelFault |= MF_ACCMIX;
     sub[k]->kidOf = it;
@@ -130,6 +172,13 @@ Item *newRadio(const char *n, bool on)
   it->kind = K_RADIO;
   return it;
 }
+// 动作行：不占弹簧、不进叶子表（没有值可复位），只带一个函数指针。
+Item *newAct(const char *n, void (*fn)(Item *))
+{
+  Item *it = mk(n, K_ACT);
+  it->act = fn;
+  return it;
+}
 // 单选互斥：把选中态搬到 it 上。只改模型、不回调——用户按键（confirm 的 K_RADIO
 // 分支）与程序设值（tact::setIndex）共用这一份，两条路径的动画和回调才一致。
 // 只清同组的 K_RADIO：混组（check + radio）里复选勾不会被“互斥”误清。
@@ -145,6 +194,39 @@ void selectRadio(Item *it)
         it->kidOf->sub[k]->on = false;
   it->on = true;
 }
+// 展开组布局校验。展开组的行位置是按“父项下标 + 1 + kidIdx”算出来的，所以子项
+// 必须真的按这个顺序排在同一个 items 数组里。这条约束由 put() 代管，但应用也能
+// 自己手摆数组——摆错的表现是“展开后子项错位/整组不出现”，不崩、难看出来。
+// 这里从 g_root 递归走一遍全部可达列表（普通组的子表是另一层，递归进去），
+// 只读不写，摆错就置 MF_ADJACENT。depth 上限防止用户把 sub 连成环时死循环。
+static void verifyList(Item **items, int count, int depth)
+{
+  if (!items || count <= 0 || depth > LEVEL_MAX)
+    return;
+  for (int i = 0; i < count; i++)
+  {
+    Item *it = items[i];
+    if (!it)
+      continue;
+    if (it->kind == K_ACC)
+    {
+      const int need = it->subCount;
+      if (need > 0 && (i + need >= count || !it->sub))
+        g_modelFault |= MF_ADJACENT;
+      else
+        for (int k = 0; k < need; k++)
+          if (items[i + 1 + k] != it->sub[k])
+            g_modelFault |= MF_ADJACENT;
+    }
+    else if (it->kind == K_GROUP)
+      verifyList(it->sub, it->subCount, depth + 1);
+  }
+}
+void verifyAdjacency()
+{
+  verifyList(g_root, ROOT_COUNT, 0);
+}
+
 // 单选组不变式：组内恒有且只有一项 on。归一化只在下标最小者上保留，全关则落到
 // 第一项（单选不允许空）。demo 的 THEME 恰好一项 → 这里不改任何东西。
 void normalizeRadios()
@@ -211,8 +293,30 @@ void commit(Item *it)
 #if TACT_SELFTEST
   g_changeCalls++; // 自检计数器：不该进正式固件的热路径
 #endif
+  // 展开组内的提交一律记脏：groupClosed 的 changed 就是“这一趟有没有真的改过”。
+  // 判定用“父项回指”而不是“下标范围”：同一帧内换组/换层也不会记到别的组头上。
+  //   · 子项：it->kidOf 指回展开中的组；
+  //   · 整批写（setBits）：it 就是组本身。
+  if (g_accOpen && it && (it == g_accOpen || it->kidOf == g_accOpen))
+    g_accDirty = 1;
   if (TACT_APP.changed)
     TACT_APP.changed(it);
+}
+
+// 动作行分派：项自带的函数优先，其次应用的集中钩子。在输入相位同步调用，
+// 与 commit() 同一套规矩（不要改模型/光标/层级；要提示用户走 tact_notify）。
+// 两个都没挂就什么也不发生——这是“忘了传函数”的唯一表现，不崩、不占屏。
+void runAct(Item *it)
+{
+  if (!it)
+    return;
+  if (it->act)
+  {
+    it->act(it);
+    return;
+  }
+  if (TACT_APP.onAct)
+    TACT_APP.onAct(it);
 }
 
 // 批量恢复的收尾。刻意不走 commit(0)：那个信号已经被 resetAll 占用，语义是
@@ -249,6 +353,7 @@ void resetAll()
   // 整批复位只报一次（it = 0）：应用要重读的是“全部设置”，逐项回报没有意义。
   // 待汇报的收起组也一并作废：这一趟改没改已经被整批变化覆盖，再报一次是噪音。
   g_accLeaving = 0;
+  g_accDirty = 0;
   commit(0);
 }
 
@@ -264,10 +369,22 @@ bool setOn(Item *it, bool on, bool notify)
     return false;
   if (it->kind == K_RADIO)
   {
-    // 单选组不允许空；已经是它就不算变化（与按 OK 落在已选项上同一判据）。
-    if (!on || it->on)
+    // 组内：不允许空（单选组恒有一项选中），已经是它就不算变化——与按 OK
+    // 落在已选项上是同一判据。
+    if (it->kidOf)
+    {
+      if (!on || it->on)
+        return false;
+      selectRadio(it);
+      if (notify)
+        commit(it);
+      return true;
+    }
+    // 单独放的单选行没有“组”可互斥，语义退化成复选：允许取消。否则
+    // setValue(r, 0)/setOn(r, false) 永远回不来，存档恢复会被卡死在这一项上。
+    if (it->on == on)
       return false;
-    selectRadio(it);
+    it->on = on;
     if (notify)
       commit(it);
     return true;
@@ -285,7 +402,7 @@ bool setNum(Item *it, int v, bool notify)
 {
   if (!it || it->kind != K_NUM)
     return false;
-  v = clampi(v, 0, 100); // 与数值面板同一范围（步进 5 是面板的手感，不是模型约束）
+  v = clampi(v, it->vmin, it->vmax); // 与数值面板同一范围（步进是面板的手感，不是模型约束）
   if (it->v == v)
     return false;
   it->v = v;
@@ -328,6 +445,48 @@ bool setTime(Item *it, int h, int m, bool notify)
   if (notify)
     commit(it);
   return true;
+}
+
+// 复选组的位图存取。为什么需要：value(复选组) 只能给出“勾了几项”，勾 AC 与勾 BC
+// 数量相同但组合不同，落盘后无法还原。位图才是复选组完整的状态。
+int accBits(const Item *g)
+{
+  int b = 0;
+  if (!g || !g->sub)
+    return 0;
+  for (int i = 0; i < g->subCount && i < 31; i++)
+    if (g->sub[i]->on)
+      b |= (1 << i);
+  return b;
+}
+int accBitOf(const Item *g, int i)
+{
+  if (!g || !g->sub || i < 0 || i >= g->subCount)
+    return 0;
+  return g->sub[i]->on ? 1 : 0;
+}
+// 整组按位图写一次。只动 K_CHECK 子项（单选组的互斥归 setIndex），末尾只回调
+// 一次、且报的是组本身（这是“整组换了一份状态”，不是某一行被点了一下）。
+bool setAccBits(Item *g, int b, bool notify)
+{
+  if (!g || g->kind != K_ACC || accRadio(g) || g->subCount < 1)
+    return false;
+  bool got = false;
+  for (int i = 0; i < g->subCount && i < 31; i++)
+  {
+    // 只写复选行。混组（check + radio）在 newAcc 里已置 MF_ACCMIX，这里跳过
+    // 非 K_CHECK 子项，免得把单选行的“互斥不变式”从旁边绕过去一半。
+    if (g->sub[i]->kind != K_CHECK)
+      continue;
+    const bool on = ((b >> i) & 1) != 0;
+    if (g->sub[i]->on == on)
+      continue;
+    g->sub[i]->on = on;
+    got = true;
+  }
+  if (got && notify)
+    commit(g);
+  return got;
 }
 
 // ---------------------------------------------------------------------------
@@ -434,7 +593,7 @@ void openGroup(Item *g)
 {
   g_accOpen = g;
   g_accLeaving = 0; // 上一个组还没落定就被换掉：它的汇报作废，别在下一次收起时错发
-  g_accSnap = g ? accOnBits(g) : 0;
+  g_accDirty = 0;   // 这一趟从头记：“组内有没有发生过提交”
 }
 
 void closeGroup(bool report)
