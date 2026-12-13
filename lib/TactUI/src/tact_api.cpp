@@ -76,6 +76,10 @@ void tact_ui_init()
   // 上一次的数量往下建——若干次之后项池撑满，后续项全落到同一个故障槽（屏上
   // 是一整棵树变成同一行），而且故障位只在那一刻才亮。
   g_nitems = g_nleaves = g_nswsprings = 0;
+  // 备用开关弹簧在建树**之前**归零：newSw 的溢出路径会直接往它们上面写初值
+  // （和池内弹簧同一个规矩），建模之后再归零会把那些项的初始 on 状态抹掉。
+  g_faultA.reset(0.f);
+  g_faultB.reset(0.f);
   if (TACT_APP.buildModel)
     TACT_APP.buildModel();
   else
@@ -135,6 +139,10 @@ void tact_ui_init()
   addSpring(&numSlide); // 面板水平滑移
   for (int i = 0; i < g_nswsprings; i++)
     addSpring(&g_switchSprings[i]);
+  // 备用弹簧也必须进积分表：开关弹簧池溢出时那些项共用它们，裸项也挂它们。
+  // 不进表的话它们的 a->t 照旧被写，但 x 永远不动——屏上就是“按了没反应”。
+  addSpring(&g_faultA);
+  addSpring(&g_faultB);
 
   // 应用侧数据冷启动：填充采样缓冲、初始化主页大数字槽位、复位采样计数。
   if (TACT_APP.init) // 可选：应用的一次性初始化（时钟/外设/采样缓冲）

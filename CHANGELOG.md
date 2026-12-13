@@ -7,6 +7,51 @@
 基线判定规则：纯重构要求 `ALL` + 全部 `SEG` + `TAIL` 逐项一致；功能/视觉改动
 必须写明哪几段变了以及原因。基线值不接受"只更新 ALL"。
 
+## 2026-12-14 全库复查：裸项/运行期改树的空解引用、弹簧注册表零余量
+
+一轮“把整个库当别人会用”的复查。每条都先在 PC 端探针里跑出实证（不带证据的不改），
+再拿改前的备份引擎跑同一套断言，确认断言抓得住旧行为。
+
+- **裸项崩溃（SIGSEGV / ESP32 重启）**：`tact::item(n, K_SWITCH)` 是公开的“裸项”入口，
+  拿它拼一行放进列表，`drawSwitch()` 会读 `m->a->x` —— 裸项身上没有弹簧，就是一次空
+  解引用。`K_CHECK` / `K_RADIO` 同理（`drawCheck` / `drawRadio` 读 `a` 和 `b`）。
+  改法：三个函数统一走 `swSprings(m, a, b)`，没有弹簧就退回**按 `on` 画静止态**。
+  没选“补两根备用弹簧”：补了也不会动——开关动画靠叶子表每帧写 `a->t`，没 `leaf()`
+  过的项没人推它，屏上照样是“点了没反应”，只是从崩溃变成了假象。`entry_audit`
+  的 `bareswitch` / `barecheck` 两段在旧引擎上是段错误、新版 ALL OK。
+
+- **运行期改树的按键路径（SIGSEGV ×3）**：`draw` / `update` / `confirm` 都判过 `cur()`
+  为空，只有 `step()` 漏了 —— 面板开着时 `cur()->kind == K_OPTS`（连分支条件都解引用）、
+  时间页的 `it->time[seg]`、对话框的 `cur()->btnCancel`，三处都是“应用在运行期换了
+  `items`”就崩。三个分支入口补判空，按键变成“没反应”。`entry_audit` 的
+  `nulpanel` / `nultime` / `nuldialog`：旧引擎崩在 `step()`，新版 ALL OK。
+
+- **弹簧注册表零余量 + 静默丢动画**：`CAP_SPRINGS` 旧值 96，实测 demo 树就要 94 根；
+  再多几个开关，`addSpring()` 满了直接 return —— 那根弹簧从此不被积分，**模型值照改、
+  屏上不动**，表现和“按键坏了”一模一样。三处一起改：上限 96 → 112；满了置新故障位
+  `MF_SPRINGS = 2048`（`modelFault()` 查得出）；备用弹簧 `g_faultA/g_faultB` 从
+  `tact_menu.cpp` 的 static 搬到 `tact_state.cpp` 并**注册进积分表**（开关弹簧池溢出
+  的那些项共用它们，以前它们不进表，溢出项等于没有动画）。`entry_audit` 的
+  `spoverflow`：18 个开关时旧引擎 `springs=96/96 lost=3`，新版 `lost=0`。
+
+- **图标页对非开关行报 “ON”**：图标位放了 `K_NUM / K_OPTS / K_TIME / K_ACC`（图标页
+  没有列表行可进），按下 OK 以前一律 `say("NAME ON")` —— 报了一个没发生的变化。
+  现在以 `setOn()` 的返回值为准：真的变了才弹提示、才做图标弹跳。对照组
+  `iconswitch` 保证正常开关路径没被一起关掉。
+
+- **面板不跟程序改的值**：面板开着时 `tact::setNum()` 改值，显示槽位不动 —— 屏上还是
+  旧数字，而 `drawNumPanel()` 的居中宽度已经按新值算过，整串半格错位直到用户按一下键。
+  新增 `setDigitsFollow(v, dec)`（值没变是空操作），在 `update` 里每帧比一次。
+  `entry_audit` 的 `panelfollow`：旧引擎 `before='50' after='50'`，新版 `after='80'`。
+
+- **顺手两处**：`updateFeedback()` 的叶子循环补判 `!m->b`（只挂了一根弹簧的手工项会在
+  `m->b->response` 上崩）；`accProg(nullptr)` 返回 0（调用点都先判过，第二道）。
+
+验收：PC 端 800 帧逐帧 FNV 哈希与改前**完全一致**（`hash_pre.exe` vs `hash.exe`），
+说明这一轮零像素改动；自检基线 **554 行与 HEAD 逐字节一致**；全部既有断言
+（api/guard/null/hooks/save/fnum/radio/num/toast）仍旧 ALL OK。RAM 49036 → 49100 B
+（`CAP_SPRINGS` 16 根指针），Flash 378678 → 378886 B。
+
 ## 2026-12-14 数值面板：符号位弹簧对齐个位（横向擦入的方案已回退）
 
 - **真正的病因**：`slots[p].s` 的 `response` 按 `p < 3 ? p : 2` 分档（`.24 / .29 /

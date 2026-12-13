@@ -122,6 +122,11 @@ void step(int dir)
   else if (screen == SC_TIME)
   {
     Item *it = cur();
+    // 运行期把当前行清空了（应用换了 items）：页面还在，但已经不知道在调谁。
+    // 下面 it->time[seg] 是一次空解引用，所以这一条必须挡在入口（draw/update
+    // 那些链都判过空，只有按键路径漏了）。
+    if (!it)
+      return;
     const int m = seg ? 60 : 24;
     const int nv = (it->time[seg] - dir + m) % m;
     // 走写入门面：与 tact::setValue(K_TIME) 共用同一份 setTime()。
@@ -166,7 +171,10 @@ void step(int dir)
   }
   else if (screen == SC_DIALOG)
   {
-    const int maxc = cur()->btnCancel ? 1 : 0; // 单键对话框只有一个焦点
+    Item *it = cur();
+    if (!it) // 同上：当前行被清空，别去读它的按钮表
+      return;
+    const int maxc = it->btnCancel ? 1 : 0; // 单键对话框只有一个焦点
     const int n = choice + dir;
     if (n < 0 || n > maxc)
     {
@@ -175,21 +183,25 @@ void step(int dir)
     }
     choice = n;
   }
-  else if (screen == SC_PANEL && cur()->kind == K_OPTS)
-  {
-    Item *it = cur();
-    const int n = it->i + dir;
-    if (n < 0 || n >= it->optc)
-    {
-      wheel.v += dir * 5;
-      return;
-    }
-    // 走写入门面：越界/判重/回调与 tact::setOpt 同一份实现。
-    setOpt(it, n, true);
-  }
   else if (screen == SC_PANEL)
   {
     Item *it = cur();
+    // 面板开着但当前行没了（应用在运行期换了 items）：optc/步进都无处可读。
+    // 从前这里连分支条件都写成 cur()->kind == K_OPTS，先把空指针解了。
+    if (!it)
+      return;
+    if (it->kind == K_OPTS)
+    {
+      const int n = it->i + dir;
+      if (n < 0 || n >= it->optc)
+      {
+        wheel.v += dir * 5;
+        return;
+      }
+      // 走写入门面：越界/判重/回调与 tact::setOpt 同一份实现。
+      setOpt(it, n, true);
+      return;
+    }
     // 步进与范围读项自己的域（num() 的 min/max/step）：写模型仍交给 setNum，
     // 判重与回调只有一份实现（从前这里另抄了一遍 clampi，两处范围一旦不同就会打架）。
     const int n = clampi(it->v - dir * it->vstep, it->vmin, it->vmax);
@@ -256,11 +268,16 @@ static void confirm()
       sleepNow();
     else
     {
+      // 图标格只认“开关类行”。K_NUM/K_OPTS/K_TIME/K_ACC 这些“要进面板/要展开”
+      // 的行放在图标位上没有面板可进（图标页没有列表行），按下什么也不该发生；
+      // 从前这里一律 say("NAME ON")，屏上就报了一个没发生的变化。
+      // 判据用 setOn 的返回值：值真的变了才弹提示、才做图标弹跳。
       const bool nv = !c->on;
+      if (!setOn(c, nv, true))
+        return;
       since = 0;
       hop.v += 60;
       say(msg2(c->n, nv ? " ON" : " OFF"));
-      setOn(c, nv, true);
     }
   }
   else if (screen == SC_PANEL)

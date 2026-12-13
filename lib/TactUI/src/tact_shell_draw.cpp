@@ -8,11 +8,23 @@
 
 namespace tacti {
 
+// 开关类行（开关/复选/单选）的两个弹簧：前导 a、跟随 b。
+// 裸项——tact::item(n, K_SWITCH/K_CHECK/K_RADIO)，没走 newSw——身上没有弹簧：
+// 直接 m->a->x 是一次空解引用（ESP32 上就是重启，PC 上是 SIGSEGV）。
+// 退回“按模型值静止”：屏上照旧画出真实的 on/off，只是没有那段过渡动画。
+// 什么都不画是更糟的选择——那一行会看起来凭空消失。
+static inline void swSprings(const Item *m, float &a, float &b)
+{
+  a = m->a ? m->a->x : (m->on ? 1.f : 0.f);
+  b = m->b ? m->b->x : a;
+}
+
 // inv = true：用异或绘制。卡片展开/收起期间背景是白填充（或黑底 XOR 文字），
 // 行内那套“白轨道 / 黑滑块”会看不见或反相，必须整体取反。
 static void drawSwitch(Item *m, float x, float y, float f, bool inv = false)
 {
-  const float a = m->a->x, b = m->b->x;
+  float a, b;
+  swSprings(m, a, b);
   const float lo = min(a, b), hi = max(a, b);
   const bool on = clamp01((a + b) / 2.f) > .5f;
   const int kx = JR(x + 2 + lo * 8), kw = JR(5 + (hi - lo) * 8);
@@ -37,7 +49,9 @@ static void drawSwitch(Item *m, float x, float y, float f, bool inv = false)
 // inv = true：卡片展开成白底时用 XOR，方框与中心块都反相。
 static void drawCheck(Item *m, float x, float y, float f, bool inv = false)
 {
-  const float c = clampf((m->a->x + m->b->x) / 2.f, 0.f, 1.3f);
+  float a, b;
+  swSprings(m, a, b);
+  const float c = clampf((a + b) / 2.f, 0.f, 1.3f);
   const int ix = JR(x), iy = JR(y);
   const int md = inv ? 2 : 1;
   const int boxs[4][4] = {{0, 0, 9, 1}, {0, 8, 9, 1}, {0, 1, 1, 7}, {8, 1, 1, 7}};
@@ -56,7 +70,9 @@ static void drawCheck(Item *m, float x, float y, float f, bool inv = false)
 // 从中心涨满到 5px（正好填满环内净空），读起来是“点长出来”，不是“点闪一下”。
 static void drawRadio(Item *m, float x, float y, float f, bool inv = false)
 {
-  const float c = clampf((m->a->x + m->b->x) / 2.f, 0.f, 1.3f);
+  float a, b;
+  swSprings(m, a, b);
+  const float c = clampf((a + b) / 2.f, 0.f, 1.3f);
   const int ix = JR(x), iy = JR(y);
   const int md = inv ? 2 : 1;
   rect(ix + 2, iy, 5, 1, md, f);

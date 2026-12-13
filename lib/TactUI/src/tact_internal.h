@@ -228,6 +228,12 @@ extern Item *g_accLeaving;
 // 原值时快照相同，但用户确实改过，汇报“现在是什么”比“什么都没发生”更诚实。
 extern uint8_t g_accDirty;
 
+// 开关/复选/单选行的备用弹簧：newSw 池满时溢出的项共用它们，裸项
+// （tact::item(n, K_SWITCH) 这种没走 newSw 的）也挂它们。所以它们必须注册进
+// 积分表——否则溢出项的动画完全不动，而模型值照改，屏上是“点了没反应”。
+// 定义在 tact_state.cpp，初值与复位在 tact_ui_init 里。
+extern Spring g_faultA, g_faultB;
+
 extern Slot slots[CAP_NUM_SLOTS];
 // 主页温度大数字（4 倍字）的滚动槽位，与数值面板同款但独立实例。
 extern Slot hslots[4];
@@ -281,7 +287,10 @@ enum ModelFault : uint16_t
   MF_NULLITEM = 512, // 列表里有空槽（数组少填一格）：已填成“按了没事”的空白行
   // 内容接缝缺必填钩子（TactApp.buildModel 为空）。别的钩子缺了都有缺省行为，
   // 唯独它缺了菜单树是空的——屏上一片黑，且没有任何报错。
-  MF_HOOK = 1024
+  MF_HOOK = 1024,
+  // 弹簧注册表满：addSpring 静默丢弃，那根弹簧从此不被积分——模型值照改、
+  // 屏上不动，属于“最难查”的一类。demo 树正好用满旧上限，所以必须能被查出来。
+  MF_SPRINGS = 2048
 };
 // uint16_t 而不是 uint8_t：故障位会继续加（128 邻接、256 数值域），8 位已经不够。
 // tact::modelFault() 返回 int，应用侧比较方式不受影响。
@@ -449,6 +458,8 @@ inline int accSel(const Item *g)
 // 否则 g_accOpen 一清零，屏上就是“整组子项连箭头一起闪没”。
 inline float accProg(const Item *g)
 {
+  if (!g) // 空组/空指针：没有子项可数。调用点都先判过，这里是第二道
+    return 0.f;
   float p = 0.f;
   for (int i = 0; i < g->subCount && i < CAP_ACC_KIDS; i++)
     p = max(p, accRows[i].x);
@@ -595,6 +606,10 @@ const char *pad2(int v);
 const char *charStr(char c);
 const char *clockText(const int t[2]);
 void setDigits(int v, int dec, int dir); // dec = 0 与旧行为逐字节相同
+// 面板开着的时候值被程序改了（写入门面 / 恢复存档 / 别的任务同步）：槽位要跟着滚，
+// 否则屏上还是旧数字，而居中宽度已经按新值算了（半格错位，直到用户按一下键）。
+// 值没变时是空操作，所以可以每帧调。
+void setDigitsFollow(int v, int dec);
 void setHomeTemp(int dir);
 void startNest(int dir, int other);
 float nestDx(int row, int mode);

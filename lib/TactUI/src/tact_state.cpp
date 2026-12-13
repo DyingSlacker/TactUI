@@ -73,6 +73,9 @@ Item *g_leaves[CAP_LEAVES];
 int g_nleaves = 0;
 Spring g_switchSprings[CAP_SWITCH_SPRINGS];
 int g_nswsprings = 0;
+// 备用开关弹簧（溢出项共用、裸项也挂）：见 tact_internal.h。放在这里而不是
+// tact_menu.cpp 的 static，是为了让 tact_ui_init 能把它们注册进积分表。
+Spring g_faultA, g_faultB;
 
 Level g_levels[LEVEL_MAX];
 int g_depth = 0;

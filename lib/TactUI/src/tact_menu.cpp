@@ -17,8 +17,8 @@ int g_nitems = 0;
 // 改成了溢出项的值（屏上是“某一项自己变了”，断电重启又好了，极难查）。
 // 溢出的项彼此仍然共用这一个槽（除非给每项单独分配内存），但已有项不再受害。
 static Item g_faultItem;
-// 开关弹簧的备用池：溢出项共用它们（a/b 仍是两根，前导/跟随的相位差保住）。
-static Spring g_faultA, g_faultB;
+// 开关弹簧的备用池 g_faultA/g_faultB 定义在 tact_state.cpp：它们要进积分表
+// （见 tact_internal.h 的声明），static 在这里就注册不了。
 // 选项表兜底：绘制端会读 opts[0]，空表时挂这张内含空串的静态表。
 // mk() 里就挂上，所以用 tact::item(n, K_OPTS) 绕过 newOpts 也不会空解引用。
 static const char *kEmptyOpts[1] = {""};
@@ -925,10 +925,13 @@ float numSlotW(const Slot &o)
 // 位数边界时再按一下（99->98）会被误判成“又变宽了”，多补 9px —— 连续按键时
 // 偶尔看到位移动画触发两次，就是这个。按字符串宽度比较只认真正变化的位数。
 static float g_numW = -1.f;
+// 上一次 setDigits 记下的值：面板开着时程序改了值也能发现（见 setDigitsFollow）
+static int g_numV = -1;
 
 void setDigits(int v, int dec, int dir)
 {
   const char *s = numStr(v, dec);
+  g_numV = v;
   const int len = (int)strlen(s);
 
   int dots = 0;
@@ -954,6 +957,15 @@ void setDigits(int v, int dec, int dir)
     g_numW = wvNew;
 
   setSlotChars(slots, dir, [&](int p) { return p < len ? s[len - 1 - p] : ' '; });
+}
+
+// 面板开着时值被程序改了：按新值重新摆槽位，方向按大小定（与按上下键同一条路径）。
+// 值没变就是空操作——每帧调也不会打断正在进行的滚动（setDigits 逐字符比较）。
+void setDigitsFollow(int v, int dec)
+{
+  if (v == g_numV)
+    return;
+  setDigits(v, dec, v > g_numV ? 1 : -1);
 }
 
 // 主页温度采样更新：逐字符比较，变化的位滚动。dir 由采样升降决定。

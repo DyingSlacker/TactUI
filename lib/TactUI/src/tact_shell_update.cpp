@@ -308,6 +308,11 @@ static void updateSampling(float dt, Item *it)
   bar.t = (it && it->kind == K_NUM)
               ? 100.f * (float)(it->v - it->vmin) / (float)(it->vmax - it->vmin)
               : 0.f;
+  // 面板开着时值被程序改了（写入门面 / 恢复存档 / 别的任务同步）：显示槽位要跟着
+  // 滚。否则屏上还是旧数字，而 drawNumPanel 的居中宽度已经按新值算过——整串
+  // 半格错位，直到用户自己按一下上下键才对齐。值没变是空操作，每帧调无副作用。
+  if (screen == SC_PANEL && it && it->kind == K_NUM)
+    setDigitsFollow(it->v, it->dec);
 }
 
 // 相位 6：开关弹簧、瞬时反馈目标、浮窗进度目标、吸附放宽。
@@ -316,8 +321,10 @@ static void updateFeedback(bool plain)
   for (int i = 0; i < g_nleaves; i++)
   {
     Item *m = g_leaves[i];
-    if (!m || !m->a)
-      continue; // 叶子表里出现空指针（addLeaf 已挡，这里是第二道）
+    if (!m || !m->a || !m->b)
+      // 叶子表里出现空指针（addLeaf 已挡，这里是第二道）；b 单独判一次——
+      // 裸项/手工项可能只挂了一根弹簧，下面 m->b->response 一样会崩。
+      continue;
     if (m->a->t != (m->on ? 1.f : 0.f))
     {
       m->a->response = MOVE * (plain ? 1.f : (m->on ? 1.35f : .7f));

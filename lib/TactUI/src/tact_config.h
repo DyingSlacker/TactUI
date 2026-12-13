@@ -48,7 +48,10 @@ const int CAP_OPTS = 12;
 // 128px 屏最多放 7 位，5 位是“留够标题和边距”的实用上限）。
 // 非负数用不到的槽是空格，绘制端直接跳过 —— 槽位扩到 5 对整数行零像素影响。
 const int CAP_NUM_SLOTS = 5;
-const int CAP_SPRINGS = 96; // 实注 93（含 dimS、5 个展开行弹簧、子窗滚动、开关弹簧 30），留 3 个余量
+// 实测（native-check/entry_audit.exe springs）：demo 树 94 根 + 两根备用 = 96。
+// 从 96 提到 112：注册表满了 addSpring 是**静默丢弃**，那个开关的动画就永远不动
+// （模型值照改、屏上不动），而 demo 已经正好卡在上限、零余量。多留 16 根给应用加行。
+const int CAP_SPRINGS = 112;
 static_assert(CAP_ITEMS >= 49, "CAP_ITEMS 不足：菜单模型会越界");
 static_assert(CAP_LEAVES >= 37, "CAP_LEAVES 不足：扁平菜单会越界");
 static_assert(CAP_SWITCH_SPRINGS >= 30, "CAP_SWITCH_SPRINGS 不足：开关弹簧会越界");

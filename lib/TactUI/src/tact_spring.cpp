@@ -8,8 +8,14 @@ namespace tacti {
 
 void addSpring(Spring *s)
 {
-  if (g_nsprings < CAP_SPRINGS)
-    g_springs[g_nsprings++] = s;
+  // 满了不能静默丢掉：被丢的那根从此不被积分，模型值照改、屏上不动（点了没反应），
+  // 而且只在“应用多加了一行”时才出现，最难查。置位让 modelFault() 查得出来。
+  if (g_nsprings >= CAP_SPRINGS)
+  {
+    g_modelFault |= MF_SPRINGS;
+    return;
+  }
+  g_springs[g_nsprings++] = s;
 }
 
 // 相位 7：弹簧积分（固定 8 子步）与静止吸附。
