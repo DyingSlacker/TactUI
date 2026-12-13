@@ -43,7 +43,8 @@ def main():
             break
     s.close()
 
-    with io.open(args.out, "w", encoding="utf-8") as f:
+    # newline="\n"：Windows 上默认会把 \n 翻成 \r\n，采集文件每次都被 git 判成整篇改动。
+    with io.open(args.out, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     print("captured %d lines -> %s" % (len(lines), args.out))
     for l in lines:
