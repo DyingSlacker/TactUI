@@ -451,12 +451,59 @@ static void header(const char *title, int x, int y, float w)
   rect(x, y + 14, w, 1);
 }
 
+// ---------------------------------------------------------------------------
+// 大号读数排版：小数点只占半格（12px @4x / 9px @3x / 6px @2x）。
+//
+// 为什么要自己排：字库的 '.' 是 2×2 的墨迹，但 text() 按整格推进（6px × 字号），
+// 4 倍字号下就是“8px 的墨占 24px 的格”，点两侧各多出一整格的空白 —— 主页读成
+// "25.  9"。数值面板早就按“点占半格”画（`numSlotW` 给点 9px 而不是 18px），
+// 这里把同一条规矩用到 2 倍以上的大字号上；1 倍字号（列表行、曲线标题）保持
+// text() 不动：那里整格推进的空白只有 1~2px，改了只是白动冻结基线。
+//
+// 点的位置：墨迹在字格的第 1..2 列（宽 2×k），格子里左留 k、右留 2k。要让它两侧
+// 的空白都等于数字之间的那一格（数字墨宽 5×k、推进 6×k，所以间距正好是 k），
+// 就把整格左移 k：墨迹贴住格左缘（2×k + k = 3×k 的格）。居中对齐反而会挤到右边
+// 那位数字上（实测 new: 前 6 / 后 2；左对齐是 4 / 4）。
+// ---------------------------------------------------------------------------
+static float bigAdv(char c, float k) { return (c == '.' ? 3.f : 6.f) * k; }
+
+static void bigChar(char c, float x, float y, float k, int mode, float density)
+{
+  if (c == '.')
+    text(".", x - k, y, k, mode, density);
+  else
+    text(charStr(c), x, y, k, mode, density);
+}
+
+// 整串大号读数。返回值只画，不算宽 —— 要宽度用 bigWidth()。
+static void bigText(const char *s, float x, float y, float k, int mode, float density)
+{
+  float cx = x;
+  for (const char *p = s; p && *p; ++p)
+  {
+    bigChar(*p, cx, y, k, mode, density);
+    cx += bigAdv(*p, k);
+  }
+}
+
+// 与引擎 width() 同口径：末字符不算它的右留白（width = 6n-1 而不是 6n）。
+// 用它定位“读数后面紧跟的东西”（单位 C、光标卡片），否则会多留一格。
+static float bigWidth(const char *s, float k)
+{
+  float w = 0.f;
+  for (const char *p = s; p && *p; ++p)
+    w += bigAdv(*p, k);
+  return w > 0.f ? w - k : 0.f;
+}
+
 static void drawHome(float density)
 {
   const float n = nudge.x;
   auto off = [&](int r) { return -pageRows[r].x * 128.f; };
   text("ROOM", 8 + off(0), 6 + n, 1, 1, density);
-  text("C", 108 + off(1), 20 + n, 1, 1, density);
+  // 大数字窄了 12px（点从整格变半格），单位的 C 跟着左移同样的量：
+  // 原来是“数字末列 99 → C 108”（中间空 8 列），现在末列 87 → 96，空列数不变。
+  text("C", 96 + off(1), 20 + n, 1, 1, density);
   {
     // 主页大数字与数值面板同款滚动：旧字先清除，新字再写入，避免重叠闪烁。
     const float baseX = 8 + off(1), baseY = 20 + n;
@@ -465,19 +512,24 @@ static void drawHome(float density)
     static const float STEP = 8.f;
     clipTop = 17;
     clipBottom = 58;
+    // 槽位改成累进：宽由字符决定（数字 24、点 12、空格 0），所以点后面那位
+    // 与单位 C 都会左移一格半。demo 的温度串形状恒定（"NN.N"），不会中途重排；
+    // 应用若让位数变（9.9 -> 10.0），整串本来就整个重排，不是这条引入的。
+    float cx = baseX;
     for (int i = 0; i < 4; i++)
     {
       Slot &o = hslots[i];
-      const float cx = baseX + i * 24.f;
       if (o.now == '.' || o.now == ' ')
       {
-        text(charStr(o.now), cx, baseY, 4, 1, density);
+        bigChar(o.now, cx, baseY, 4, 1, density);
+        cx += bigAdv(o.now, 4.f);
         continue;
       }
       const float q = o.s.x;
       if (o.old != ' ' && fabsf(q) > .02f)
-        text(charStr(o.old), cx, baseY + (q - o.dir) * STEP, 4, 0, density);
-      text(charStr(o.now), cx, baseY + q * STEP, 4, 1, density);
+        bigChar(o.old, cx, baseY + (q - o.dir) * STEP, 4, 0, density);
+      bigChar(o.now, cx, baseY + q * STEP, 4, 1, density);
+      cx += bigAdv(o.now, 4.f);
     }
     clipTop = 0;
     clipBottom = 64;
@@ -575,8 +627,8 @@ static void drawBoardTemp(float density)
   rect(8, 15, 112, 1, 1, density);
 
   const char *v = temp();
-  text(v, 8, 22, 3, 1, density);
-  text("C", 8.f + width(v, 3.f) + 3.f, 34, 1, 1, density);
+  bigText(v, 8, 22, 3, 1, density); // 点半格（见 bigText 的说明）
+  text("C", 8.f + bigWidth(v, 3.f) + 3.f, 34, 1, 1, density);
 
   for (int i = 0; i < 28; i++)
   {
@@ -592,7 +644,7 @@ static void drawBoardSplit(float density)
   rect(8, 15, 112, 1, 1, density);
 
   text("TEMP", 8, 20, 1, 1, density);
-  text(temp(), 8, 30, 2, 1, density);
+  bigText(temp(), 8, 30, 2, 1, density); // 点半格
   text("BRIGHT", 70, 20, 1, 1, density);
   text(intStr(g_bright->v), 70, 30, 2, 1, density);
   rect(63, 19, 1, 21, 1, density);
@@ -650,7 +702,13 @@ static R appWidgetAnchor(int i)
   // 光标留在原地、和内容错开。
   const float n = (float)JR(nudge.x);
   if (i == 1)
-    return makeR(89.f, 22.f + n, 4.f, 21.f);
+  {
+    // 读数行尾的白色块：紧跟在 "24.6 C" 之后。宽度按 bigWidth() 算（点占半格），
+    // 用 width() 会多算一格、块就飘出去 9px。这个式子在大号读数还用整格时
+    // 正好等于原来写死的 89（8 + 69 + 3 + "C" 5 + 4），换算法不会挪动它。
+    const char *v = temp();
+    return makeR(8.f + bigWidth(v, 3.f) + 3.f + width("C") + 4.f, 22.f + n, 4.f, 21.f);
+  }
   if (i == 2)
     return makeR(9.f, 47.f + n, (float)JR(110.f * g_bright->v / 100.f), 6.f);
   const int h = miniBar(14, 23, 10, 3, 22);
