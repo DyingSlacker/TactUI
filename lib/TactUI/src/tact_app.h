@@ -102,18 +102,47 @@ struct TactApp
   // 与 changed 同一相位、同一套规矩：不要改模型/光标/层级；要提示用户走
   // tact_notify()。可以不实现（空指针）——此时没带函数的动作行按下无反应。
   //
-  // 注意本表是**追加式**的：新字段一律加在末尾，别插在中间。按位置初始化的
-  // 列表里插一个同类型字段不会报错，只会让后面整串静默错位。
+  // 注意本表是**追加式**的：新字段一律加在末尾（见文件末尾的字段数断言）。
   void (*onAct)(const tact::Item *it);
 };
 
 extern const TactApp TACT_APP;
 
-// TACT_APP 是**按位置**初始化的（见 src/demo_app.cpp 的 {buildModel, appInit, ...}）。
-// 中间插一个同类型函数指针不会报错，而是让后面整串静默错位——症状是“某个钩子
-// 被隔壁函数顶掉”，而且只有到那一页才看得见。把字段数钉死，加字段就必须同时
-// 改这张表和断言。
+// ---------------------------------------------------------------------------
+// 怎么填这张表：**用名字，不用位置**。
+//
+//   constexpr TactApp makeApp()          // 见 src/demo_app.cpp
+//   {
+//     TactApp a{};                       // 全空 = 全部走缺省
+//     a.buildModel = buildModel;         // 只填自己用得到的
+//     a.changed    = appChanged;
+//     return a;
+//   }
+//   const TactApp TACT_APP = makeApp();
+//
+// 为什么不用 {buildModel, appInit, ...}：那写法里把两个同类型钩子写反，编译器一句
+// 不响，症状是“某一页显示了隔壁钩子的内容”，翻到那一页才发现。具名赋值把这类错
+// 变成编译错误；顺带“漏填一格”也不再是错——漏掉的就是缺省行为。
+// constexpr 保证仍是常量初始化（留在 flash，不占 RAM、没有运行时初始化代码）。
+//
+// 缺省行为（= 该字段为空指针时引擎怎么做，都不会崩）：
+//   buildModel  没有菜单树 -> 屏上一片黑；这是唯一记故障位的（MF_HOOK = 1024）
+//   init        跳过（没有一次性初始化）
+//   motion      50（库的默认手感，与 demo 的 MOTION 出厂值一致）
+//   brightness  100（满对比度）     invert  false（不反相）
+//   calm        false（保留回弹）   autoSleep  false（不自动睡眠，别擅自熄屏）
+//   iconOn      false（图标画“灭”态）
+//   drawHome / drawIcon / drawWidget   该内容留黑，卡片框/转场/光标照常
+//   widgetCount 1（只有一屏，翻不过去）  widgetAnchor  屏幕中心
+//   dataTick / syncDone / dlgResult / changed / restored / groupClosed / onAct
+//               没有回调：事件直接丢掉（不报错、不排队）
+//   temp        ""（主页温度槽位全是空格）
+//   dlgContent  留空 = 用引擎的通用对话框布局（Item 的 dlgKind/按钮标签）
+//   loadContent 留空 = 加载框里只有卡片底/边框，没有内容
+//
+// 字段数钉死：加字段就必须同时改断言（漏改会在编译期报出来），而不是让 sizeof
+// 悄悄变大、把按值传递/栈拷贝弄错位。
 static_assert(sizeof(TactApp) == 23 * sizeof(void *),
-              "TactApp 字段数变了：同步更新 demo_app.cpp 的 TACT_APP 初始化列表与本断言");
+              "TactApp 字段数变了：同步更新本断言与 USAGE.md 的钩子表");
 
 } // namespace tacti

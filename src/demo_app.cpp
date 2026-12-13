@@ -67,15 +67,17 @@ static void buildModel()
   static const char *modeOpts[3] = {"AUTO", "MANUAL", "NIGHT"};
   g_bright = newNum("BRIGHTNESS", 80);
   Item *invert = g_invert = newSw("INVERT", false);
-  Item *mode = newOpts("MODE", modeOpts, 3);
+  // 数组重载：项数由数组推出来（不用再写那个 3，写错了就是越界读）
+  Item *mode = tact::opts("MODE", modeOpts);
   // 单选组：与 ALERTS 同一套展开机制，只是子项互斥（选中一项其余清零）。
   // radioGroup 一次建好 3 个圆环行 + 父项，并自动进叶子表（不用逐个 addLeaf）；
   // 值表是给落盘用的语义值（10/20/30）——以后往组里插一项，旧存档不会指错人。
   static Item *themeSub[3];
   static const char *themeNames[3] = {"DARK", "LIGHT", "AUTO"};
-  static const int themeVals[3] = {10, 20, 30};
+  static int themeVals[3] = {10, 20, 30}; // 非 const：数组重载要求“数组变量”（挡掉临时列表）
   // 默认 LIGHT：第一行不是选中项，看得更清楚
-  g_theme = tact::radioGroup("THEME", themeSub, themeNames, themeVals, 3, 1);
+  // 三个数组的长度由编译器核对（子项/文字/语义值必须同长）
+  g_theme = tact::radioGroup("THEME", themeSub, themeNames, themeVals, 1);
 
   // put() 负责“父项 + 全部子项按顺序摆好”：子项必须紧跟父项这条布局约束
   // 由构造器代管，应用侧不再手抄下标（漏抄一段就是整组展开错位）。
@@ -806,33 +808,44 @@ static void loadContent(int x, int y)
 }
 
 // ---------------------------------------------------------------------------
-// 内容接缝实例：引擎经这张表读取上面的全部内容。字段顺序必须与 tact_app.h 一致。
+// 内容接缝实例：引擎经这张表读取上面的全部内容。
+//
+// 用**具名赋值**而不是按位置的初始化列表：位置初始化里把两个同类型钩子写反，
+// 编译器一句不响，症状是“某一页显示了隔壁钩子的内容”，而且只有翻到那一页才看得见。
+// 具名赋值把这类错变成编译错误（名字写错/字段改名都当场报）。
+// constexpr 仍然是常量初始化——这张表照旧留在 flash（.rodata），不占 RAM。
+//
+// 没列出的钩子留空，走引擎的缺省行为（各字段的缺省见 tact_app.h）：
+//   dlgContent 留空 = 用引擎的通用对话框布局（Item 的 dlgKind/按钮标签）
 // ---------------------------------------------------------------------------
-const TactApp TACT_APP = {
-    buildModel,
-    appInit,
-    appMotion,
-    appBrightness,
-    appInvert,
-    appCalm,
-    appAutoSleep,
-    appIconOn,
-    drawHome,
-    drawIcon,
-    appWidgetCount,
-    appDrawWidget,
-    appWidgetAnchor,
-    appDataTick,
-    temp,
-    0, // dlgContent：nullptr = 用引擎通用对话框布局（Item 的 dlgKind/按钮标签）
-    loadContent,
-    appSyncDone,
-    appDlgResult,
-    appChanged,
-    appRestored,
-    appGroupClosed,
-    appAct, // K_ACT 的集中兜底（项没带函数时才走到）
-};
+constexpr TactApp makeApp()
+{
+  TactApp a{};
+  a.buildModel = buildModel;
+  a.init = appInit;
+  a.motion = appMotion;
+  a.brightness = appBrightness;
+  a.invert = appInvert;
+  a.calm = appCalm;
+  a.autoSleep = appAutoSleep;
+  a.iconOn = appIconOn;
+  a.drawHome = drawHome;
+  a.drawIcon = drawIcon;
+  a.widgetCount = appWidgetCount;
+  a.drawWidget = appDrawWidget;
+  a.widgetAnchor = appWidgetAnchor;
+  a.dataTick = appDataTick;
+  a.temp = temp;
+  a.loadContent = loadContent;
+  a.syncDone = appSyncDone;
+  a.dlgResult = appDlgResult;
+  a.changed = appChanged;
+  a.restored = appRestored;
+  a.groupClosed = appGroupClosed;
+  a.onAct = appAct; // K_ACT 的集中兜底（项没带函数时才走到）
+  return a;
+}
+const TactApp TACT_APP = makeApp();
 
 #if TACT_SELFTEST
 // 仅自检固件：提交回调的累计次数（runRadioScript 交叉验证引擎计数器）。

@@ -18,18 +18,21 @@ Item *num(const char *n, int v, int min, int max, int step)
   return tacti::newNum(n, v, min, max, step);
 }
 Item *sw(const char *n, bool on) { return tacti::newSw(n, on); }
-Item *opts(const char *n, const char **options, int cnt) { return tacti::newOpts(n, options, cnt); }
+Item *opts(const char *n, const char *const *options, int cnt)
+{
+  return tacti::newOpts(n, options, cnt);
+}
 Item *time(const char *n, int h, int m) { return tacti::newTime(n, h, m); }
 Item *group(const char *n, Item **sub, int cnt) { return tacti::newGroup(n, sub, cnt); }
 Item *acc(const char *n, Item **sub, int cnt) { return tacti::newAcc(n, sub, cnt); }
 Item *check(const char *n, bool on) { return tacti::newCheck(n, on); }
 Item *radio(const char *n, bool on) { return tacti::newRadio(n, on); }
 Item *action(const char *n, void (*fn)(Item *)) { return tacti::newAct(n, fn); }
-Item *radioGroup(const char *n, Item **sub, const char **labels, int cnt, int defIdx)
+Item *radioGroup(const char *n, Item **sub, const char *const *labels, int cnt, int defIdx)
 {
   return radioGroup(n, sub, labels, 0, cnt, defIdx); // 无值表：值就是下标
 }
-Item *radioGroup(const char *n, Item **sub, const char **labels, const int *vals, int cnt,
+Item *radioGroup(const char *n, Item **sub, const char *const *labels, const int *vals, int cnt,
                  int defIdx)
 {
   if (!sub || !labels || cnt < 1)

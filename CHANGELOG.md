@@ -7,6 +7,97 @@
 基线判定规则：纯重构要求 `ALL` + 全部 `SEG` + `TAIL` 逐项一致；功能/视觉改动
 必须写明哪几段变了以及原因。基线值不接受"只更新 ALL"。
 
+## 2026-12-13 少接一个钩子 / 数组长度写错，都不再是事故
+
+上一轮修的是“菜单数组里少填一格”，这一轮把同一类问题推到**另外两个必写的地方**：
+内容接缝（23 个函数指针）和“指针 + 长度”这种双参数（数组长度写错 = 越界读）。
+两者都不是崩溃在某一行，而是“看起来能用、翻到那一页才炸”或者“读出来是别人的
+内存”。
+
+### 1. 钩子少接一个 → 以前是空指针调用，现在是缺省行为
+
+23 个字段里只有 6 个（`changed`/`restored`/`groupClosed`/`onAct`/`dlgResult`/
+`dlgContent`）判过空，其余 18 个（`buildModel`/`init`/`motion`/`brightness`/
+`invert`/`calm`/`autoSleep`/`iconOn`/`drawHome`/`drawIcon`/`widgetCount`/
+`drawWidget`/`widgetAnchor`/`dataTick`/`temp`/`loadContent`/`syncDone`）是直接
+调用。文档写着“引擎每帧经这张表读内容”，没写“必须全填”——别人少填一个
+`drawIcon`，开机第一屏进图标页就是一次重启。
+
+现在全部逐处判空，缺省值定成“最不误导人的那种”：
+
+| 钩子 | 缺省 |
+| --- | --- |
+| `buildModel` | 菜单树为空 + `MF_HOOK(1024)`（唯一记故障位的：这个缺了确实没东西可显示） |
+| `motion` / `brightness` | 50 / 100（= demo 的出厂值 / 满对比度） |
+| `invert` `calm` `autoSleep` `iconOn` | false（不反相 / 留回弹 / 不擅自熄屏 / 图标画灭态） |
+| `drawHome` `drawIcon` `drawWidget` `loadContent` | 该内容留黑，卡片框/转场/光标照常 |
+| `widgetCount` / `widgetAnchor` | 1 屏 / 屏幕中心 |
+| `temp` | 空串 |
+| `init` `dataTick` `syncDone` + 五个回调 | 事件丢掉 |
+
+判空只加在空指针分支上（demo 全填，所以走的还是原来那条），所以**零像素变化**：
+`git show HEAD:` 基线 553 行（含 457 行逐帧哈希）归一换行后逐字节一致。
+
+顺手修掉一个只有“没人接班”时才出现的残留：`g_shownLoad` 以前只在下一个 toast
+出现时（`toastLeft > 0`）才清，于是 `syncDone` 留空的那次加载框收完后它会一直
+挂着。改成“卡片彻底不画了（`!floatActive()`）就清”，清的那一帧卡片本来就不画，
+所以也不影响像素。
+
+### 2. TACT_APP 改成具名赋值
+
+`const TactApp TACT_APP = {buildModel, appInit, ...}` 是 23 个同类型函数指针。
+中间写反两个（`invert` 与 `calm`、`drawHome` 与 `dataTick`…）编译器一句不响，
+症状是“某一页显示了隔壁钩子的内容”。现在 demo 改成：
+
+```cpp
+constexpr TactApp makeApp()
+{
+  TactApp a{};               // 全空 = 全部走缺省
+  a.buildModel = buildModel;
+  ...
+  return a;
+}
+const TactApp TACT_APP = makeApp();
+```
+
+写错名字当场编译失败，漏填一格不再是错（= 缺省）。`constexpr` 保证仍是常量
+初始化：`nm` 里 `TACT_APP` 仍在 `.rodata`，RAM 只涨了 8 B（来自别处的局部变量），
+没有加 `init_array`。`static_assert(sizeof == 23 * sizeof(void*))` 保留，加字段
+时仍然会“钉”一下。
+
+### 3. 数组长度改由编译器数
+
+`opts(n, list, 20)` 而 `list` 只有 3 项 = 越界读，而且运行时查不出来：那个 20
+本身是完全合法的数字。新增一组数组重载：
+
+```cpp
+static const char *modeOpts[3] = {"AUTO", "MANUAL", "NIGHT"};
+Item *mode = tact::opts("MODE", modeOpts);           // optc = 3，由 N 推出
+Item *g = tact::radioGroup("THEME", sub, names, vals, 1); // 三个数组必须同长
+```
+
+`radioGroup` 的长度不一致是 `static_assert`（带中文提示），不会生成一个会踩内存
+的调用。参数类型是**数组的引用**——所以 `opts("M", {"A","B"})` 这种花括号列表
+编译失败：那是临时数组，出了这一行就销毁，而 `Item` 只存指针。这条是刻意的，
+不是漏写重载（试过：加 `const` 元素引用时花括号列表能编过，指针悬空）。
+
+demo 顺势用上：`opts("MODE", modeOpts)`、`radioGroup("THEME", themeSub,
+themeNames, themeVals, 1)`。`themeVals` 的 `const` 去掉了（重载要求数组变量）。
+
+### 验证
+
+- **PC 端新增两个残缺应用**（固件里造不出来：自检树是完整 demo，23 个钩子全接）：
+  `native-check/entry_hooks.cpp` 编成 `hooks_min.exe`（只填 buildModel + init）
+  与 `hooks_none.exe`（一个都不填）。跑主页 → 图标页 → 三个列表（数值面板 /
+  选项滚轮 / SYNC 加载框 / 通用对话框 / 无函数动作行）→ 小组件页，13 + 11 项断言全过。
+- **反向验证**：把 `if (TACT_APP.buildModel)` 与 `if (TACT_APP.drawHome)` 两处判空
+  去掉 → `hooks_none` 与 `hooks_min` **双双段错误（139）**，恢复后 ALL OK。
+- **编译期拦截**：长度不一致的 `radioGroup` → `static_assert` 报错；花括号列表的
+  `opts` → `C2665 没有重载函数可以转换所有参数类型`。
+- 固件：553 行逐字节一致（零像素）。`sizeof(Item)` 不变，RAM 48580 → **48588** B
+  （+8），Flash 376822 → **377248** B（+426，判空分支），COM4
+  `loop=68 fps flush=29 fps fail=0 drop=0`。
+
 ## 2026-12-13 误用兜底：空槽不再把设备搞重启（+ 三处构造期归一）
 
 前几轮补的是**扩展性**（别人能加什么），这轮补的是**误用代价**——别人写错一行，

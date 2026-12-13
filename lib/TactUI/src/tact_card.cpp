@@ -122,6 +122,10 @@ void cardShell(int X, int Y, int W, int H, int sink, bool outer, bool inner, boo
 // 调内容函数、再恢复。两个调用点只负责传内容函数和坐标。
 void withCardContent(int X, int Y, int W, int H, int sink, ContentFn content, int cx, int cy)
 {
+  // 内容函数是可选钩子（TACT_APP.loadContent 之类）。空指针就什么都不画：
+  // 卡片的底/边框已经由 cardShell 画过，缺内容只是空卡，不是崩溃。
+  if (!content)
+    return;
   const int FX = X + sink, FY = Y + sink;
   clipL = max(0, FX + 1);
   clipR = min(128, FX + W - 1);

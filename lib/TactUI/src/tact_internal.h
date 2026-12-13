@@ -268,7 +268,10 @@ enum ModelFault : uint16_t
   MF_PUT = 64,     // put() 目标数组容量不足（父项 + 子项放不下）
   MF_ADJACENT = 128, // 展开组子项没有紧跟父项排在同一个 items 数组里（展开会错位）
   MF_NUMRANGE = 256, // 数值行取值域非法（0<=min<max<=999、step>=1），已退回默认域
-  MF_NULLITEM = 512  // 列表里有空槽（数组少填一格）：已填成“按了没事”的空白行
+  MF_NULLITEM = 512, // 列表里有空槽（数组少填一格）：已填成“按了没事”的空白行
+  // 内容接缝缺必填钩子（TactApp.buildModel 为空）。别的钩子缺了都有缺省行为，
+  // 唯独它缺了菜单树是空的——屏上一片黑，且没有任何报错。
+  MF_HOOK = 1024
 };
 // uint16_t 而不是 uint8_t：故障位会继续加（128 邻接、256 数值域），8 位已经不够。
 // tact::modelFault() 返回 int，应用侧比较方式不受影响。
@@ -500,7 +503,7 @@ void popup(float t, const R *from, float tw, float th, int sink, float shakeX, C
 Item *mk(const char *n, Kind k);
 Item *newNum(const char *n, int v, int min = 0, int max = 100, int step = 5);
 Item *newSw(const char *n, bool on);
-Item *newOpts(const char *n, const char **opts, int cnt);
+Item *newOpts(const char *n, const char *const *opts, int cnt);
 Item *newTime(const char *n, int h, int m);
 Item *newGroup(const char *n, Item **sub, int cnt);
 Item *newAcc(const char *n, Item **sub, int cnt);

@@ -79,7 +79,8 @@ struct Item
   tacti::Spring *a = 0, *b = 0;
   // 选项文字表（K_OPTS）：**调用方的数组必须长期有效**（static 或字面量数组），
   // 引擎只存指针、不复制。项数由 optc 给出，不再有“固定 3 槽”的上限。
-  const char **opts = 0;
+  // 类型带 `*const`：这样 `const char *const tab[]`（更贴切的写法）也能传进来。
+  const char *const *opts = 0;
   int optc = 0, i = 0; // i 是当前选项下标；构造值恒为 0（选项无初值参数）
   int time[2] = {0, 0};
   int deftime[2] = {0, 0}; // K_TIME 的默认时分，resetAll 据此复位
@@ -109,7 +110,7 @@ Item *item(const char *n, Kind k);
 // 违反时置 MF_NUMRANGE 并退回默认值（面板只有 3 个数字槽，画不出 4 位数）。
 Item *num(const char *n, int v, int min = 0, int max = 100, int step = 5);
 Item *sw(const char *n, bool on);
-Item *opts(const char *n, const char **options, int cnt);
+Item *opts(const char *n, const char *const *options, int cnt);
 Item *time(const char *n, int h, int m);
 Item *group(const char *n, Item **sub, int cnt);
 // 展开式分组：sub 是子项数组，应用侧**必须**把子项紧接着父项放进同一 items 数组，
@@ -125,7 +126,7 @@ Item *radio(const char *n, bool on);
 Item *action(const char *n, void (*fn)(Item *));
 // 带语义值的版本：vals[i] 是第 i 项的“值”（落盘/上报用这个，不用下标）。
 // 这个重载与上一个只差一张值表，位置在 labels 之后，避免与 cnt 混淆。
-Item *radioGroup(const char *n, Item **sub, const char **labels, const int *vals, int cnt,
+Item *radioGroup(const char *n, Item **sub, const char *const *labels, const int *vals, int cnt,
                  int defIdx);
 // 单选组：一次建好 cnt 个 radio + 父项，并自动把子项登记进叶子表（不会忘 leaf）。
 // sub 是调用方提供的 cnt 元素数组；labels 是各项文字；defIdx 是默认选中项（0 起）。
@@ -133,7 +134,55 @@ Item *radioGroup(const char *n, Item **sub, const char **labels, const int *vals
 // MF_ACCCOUNT 并夹到上限——先建满再截断会白占项池和叶子表。
 // 注意：**子项仍要按展开组约定紧跟父项放进 items 数组**——展开组的行模型按
 // 数组相邻定位（父项下标 +1 起），这条约束无法在构造器里代管。
-Item *radioGroup(const char *n, Item **sub, const char **labels, int cnt, int defIdx);
+Item *radioGroup(const char *n, Item **sub, const char *const *labels, int cnt, int defIdx);
+
+// ---------------------------------------------------------------------------
+// 数组版本（推荐）：容量由数组本身推出来，没有“项数”可以写错。
+//
+//   static const char *modeOpts[3] = {"AUTO", "MANUAL", "NIGHT"};
+//   Item *mode = tact::opts("MODE", modeOpts);        // optc 由 N 推出来 = 3
+//
+//   static Item *themeSub[3];  static const char *names[3];  static const int vals[3];
+//   tact::radioGroup("THEME", themeSub, names, 1);           // 两个数组必须同长
+//   tact::radioGroup("THEME", themeSub, names, vals, 1);     // 三个数组必须同长
+//
+// 上面“裸指针 + 项数”那两组签名留着，给堆上的动态数组用。区别只是少/多一个参数。
+// 为什么推荐这一组：项数比数组实际长度大就是越界读（绘制、取值、面板滚动都会踩），
+// 而运行时查不出来——长度写错的那个参数本身是合法的。编译器在这里替你数。
+// 长度不一致直接编译失败（static_assert），不会生成一个会踩内存的调用。
+//
+// 参数类型是“数组的引用”，不是指针——所以**只能传数组变量**，传花括号列表会
+// 编译失败。这是故意的：`opts("M", {"A","B"})` 里那个数组是临时对象，出了这一行
+// 就销毁，而引擎存的是它的地址（Item 只存指针、不复制），后面每次重绘都是野读。
+// ---------------------------------------------------------------------------
+template <int N>
+inline Item *opts(const char *n, const char *(&tab)[N])
+{
+  return opts(n, tab, N);
+}
+template <int N>
+inline Item *group(const char *n, Item *(&sub)[N])
+{
+  return group(n, sub, N);
+}
+template <int N>
+inline Item *acc(const char *n, Item *(&sub)[N])
+{
+  return acc(n, sub, N);
+}
+template <int N, int M>
+inline Item *radioGroup(const char *n, Item *(&sub)[N], const char *(&labels)[M], int defIdx)
+{
+  static_assert(N == M, "radioGroup：子项数组与文字表长度必须一致（N != M）");
+  return radioGroup(n, sub, labels, N, defIdx);
+}
+template <int N, int M, int K>
+inline Item *radioGroup(const char *n, Item *(&sub)[N], const char *(&labels)[M], int (&vals)[K],
+                        int defIdx)
+{
+  static_assert(N == M && N == K, "radioGroup：子项/文字/语义值三个数组长度必须一致");
+  return radioGroup(n, sub, labels, vals, N, defIdx);
+}
 // 对话框：标题 n、正文 body、变体 kind（TactDlgKind）、按钮标签。
 // ok 为空按 "OK"；cancel 为空时 ASK 默认 "CANCEL"（两键），其它变体为单键。
 Item *dialog(const char *title, const char *body, int kind, const char *ok = 0,

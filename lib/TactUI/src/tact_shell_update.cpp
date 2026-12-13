@@ -61,7 +61,10 @@ static void updateInput(float dt)
   }
   if (screen == SC_BOOT && clockT > .55f)
     screen = SC_HOME;
-  if (screen != SC_SLEEP && screen != SC_BOOT && idle > 40.f && TACT_APP.autoSleep())
+  // 缺省（没接 autoSleep）：不自动熄屏。判空放最后，短路的次序与从前一样，
+  // 钩子的调用频率也不变（只在“真的该睡”的那一帧问一次）。
+  if (screen != SC_SLEEP && screen != SC_BOOT && idle > 40.f && TACT_APP.autoSleep &&
+      TACT_APP.autoSleep())
     sleepNow(); // AUTO SLEEP
   if (holding)
   {
@@ -271,7 +274,8 @@ static void updateSceneTargets(float dt, bool plain)
 static void updateSampling(float dt, Item *it)
 {
   // 采样数据推进（移位/取新值/主页大数字滚动）属于应用内容，经 dataTick 调用。
-  TACT_APP.dataTick(dt);
+  if (TACT_APP.dataTick) // 可选：应用的数据推进
+    TACT_APP.dataTick(dt);
   if (loading > 0.f)
   {
     loading -= dt;
@@ -281,13 +285,19 @@ static void updateSampling(float dt, Item *it)
       ld.x = ld.t = ld.v = 0;
       // 加载框结束后，toast 从加载框的位置接续形变（而不是重新从光标起弹）。
       // 具体提示文案/成功判定由应用侧 syncDone 决定。
-      TACT_APP.syncDone();
+      if (TACT_APP.syncDone) // 可选：SYNC 加载完成后的提示
+        TACT_APP.syncDone();
     }
   }
   // 加载框和 toast 共用同一个光标形变：有加载框时记住形态，收起期间继续按它画。
   if (loading > 0.f)
     g_shownLoad = true;
   ld.t = loading > 0.f ? 1.f : 0.f;
+  // 加载框彻底收完后清掉“这一帧画加载内容”的标记。以前只在下一个 toast 出现时
+  // （toastLeft > 0）才清，于是 app 没接 syncDone —— 没人接班的那次 —— 它会一直
+  // 挂着。清在 floatActive() 之后：收起尾段还要按加载内容画，尾段结束卡片已不画。
+  if (loading <= 0.f && !floatActive())
+    g_shownLoad = false;
   spin += dt;
   if (it->kind == K_OPTS)
     wheel.t = (float)it->i;
@@ -407,7 +417,7 @@ void tact_update(float dt)
   idle += dt;
 
   // HTML 没有"普通曲线对比"复选框，plain 只由 CALM 决定。
-  const bool plain = TACT_APP.calm();
+  const bool plain = TACT_APP.calm && TACT_APP.calm(); // 缺省：保留回弹
   updateToastTimers(dt);
   updateInput(dt);
   Item *it = cur();

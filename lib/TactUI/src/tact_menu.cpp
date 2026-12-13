@@ -98,7 +98,7 @@ Item *newSw(const char *n, bool on)
   *it->b = Spring(on ? 1.f : 0.f, MOVE, BOUNCY);
   return it;
 }
-Item *newOpts(const char *n, const char **opts, int cnt)
+Item *newOpts(const char *n, const char *const *opts, int cnt)
 {
   // 文字表按指针存（调用方保证数组长期有效），所以不再有“固定 3 槽”的上限，
   // 也不用逐项拷进 Item。空表/非法项数时挂一张内含空串的静态表：绘制端会读
@@ -787,7 +787,7 @@ void setDigits(int v, int dir)
 // 温度字符串来自应用侧（TACT_APP.temp），槽位机制本身是通用的。
 void setHomeTemp(int dir)
 {
-  const char *s = TACT_APP.temp();
+  const char *s = TACT_APP.temp ? TACT_APP.temp() : ""; // 缺省：空串（槽位全空格）
   setSlotChars(hslots, dir, [&](int i) { return s[i] ? s[i] : ' '; });
 }
 
@@ -821,7 +821,11 @@ static R anchorDialog(Item *it)
     return makeR(40, 38, 48, 15); // 单键居中
   return makeR((float)choice == 0 ? 14.f : 70.f, 38.f, choice == 0 ? 48.f : 44.f, 15.f);
 }
-static R anchorWidget(Item *) { return TACT_APP.widgetAnchor(g_widget); }
+static R anchorWidget(Item *)
+{
+  // 缺省锚点：屏幕中心。光标卡片于是停在正中，不会因为少接一个钩子而飞到角上。
+  return TACT_APP.widgetAnchor ? TACT_APP.widgetAnchor(g_widget) : makeR(63, 31, 2, 2);
+}
 
 // 顺序必须与 Screen 枚举一致（SC_BOOT ... SC_SLEEP）。
 // parent 把原来 goBack() 里写死的上级关系变成数据；onLeave 承载离开页面的

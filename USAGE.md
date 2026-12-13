@@ -119,6 +119,16 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
 | `dialog(title, body, kind, ok=0, cancel=0)` | `K_DIALOG` | 确认对话框（变体见下） |
 | `leaf(it)` | — | 登记叶子（重置时按默认值复位） |
 
+**数组重载（推荐）**：`opts(n, tab)`、`group(n, sub)`、`acc(n, sub)`、
+`radioGroup(n, sub, labels[, vals], defIdx)` 另有一组“项数由数组长度推出来”的
+重载。为什么要有：项数写得比数组长就是越界读（绘制、取值、面板滚动都会踩），
+而运行时查不出来——那个多写的数本身是合法的。重载让编译器替你数，
+`radioGroup` 的三个数组长度不一致会直接编译失败（`static_assert`）。
+
+参数类型是“数组的引用”，所以**只能传数组变量**；`opts("M", {"A","B"})` 这种
+花括号列表会编译失败——那是临时数组，出了这一行就销毁，而引擎存的是它的地址。
+返回 `TactApp` 时也一样，顺序都无所谓。
+
 其余类型用 `item()`：`K_HOLD` 长按恢复出厂、`K_SYNC` 加载框（结束调 `syncDone`）、
 `K_INFO` 弹通知（文案取 `it->info`，图标取 `it->icon`）、`K_OFF` 睡眠、
 `K_CHART` 缩放进入小组件第 0 屏。
@@ -225,7 +235,8 @@ BACK 收起并回到父行。收起用 `.19`
 `128` **展开组子项没紧跟父项**（`verifyAdjacency()` 在每次 `tact_ui_init` 末尾
 递归走一遍全部可达列表；摆错只会“展开后错位”，不崩，所以必须显式查）/
 `256` 数值行取值域非法（已退回默认 0..100/5）/
-`512` 列表里有空槽（`nullptr`，已填成一行空白动作行）。
+`512` 列表里有空槽（`nullptr`，已填成一行空白动作行）/
+`1024` 内容接缝缺必填钩子（`TactApp.buildModel` 为空，菜单树根本没建）。
 
 关键是溢出的**兜底不再踩别人**：项池满时后续项落到一个独立的垃圾桶槽（从前复用
 池内最后一槽，调用方接着写 `v/on`，等于把最后一个合法项的值改成了溢出项的值——
@@ -259,9 +270,27 @@ toast，都比“什么都不发生”更误导人。代价是 624 B 静态 RAM�
 ## 5. 内容接缝（`TactApp`）
 
 引擎不含任何具体内容，每帧经应用侧定义的 `const tacti::TactApp TACT_APP`
-函数指针表读取。**字段顺序必须与 `tact_app.h` 一致**。完整自定义应用包含
-`tact_internal.h`（与 `src/demo_app.cpp` 相同），即可使用绘制原语、`g_root`、
-`say()` 与共享状态；只用默认 demo 内容则无需接触它。
+函数指针表读取。完整自定义应用包含 `tact_internal.h`（与 `src/demo_app.cpp`
+相同），即可使用绘制原语、`g_root`、`say()` 与共享状态；只用默认 demo 内容则
+无需接触它。
+
+**怎么填这张表：用名字，不用位置。**
+
+```cpp
+constexpr TactApp makeApp()
+{
+  TactApp a{};                  // 全空 = 全部走缺省
+  a.buildModel = buildModel;    // 只填自己用得到的
+  a.changed    = appChanged;
+  return a;
+}
+const TactApp TACT_APP = makeApp();
+```
+
+按位置的列表（`{buildModel, appInit, ...}`）也能编过，但把两个同类型钩子写反时
+编译器一句不响，症状是“某一页显示了隔壁钩子的内容”，翻到那一页才发现。具名赋值
+把这类错变成编译错误；`constexpr` 保证这张表仍是常量初始化（留在 flash、不占
+RAM、没有运行时初始化代码）。加字段时同步改 `tact_app.h` 末尾的字段数断言即可。
 
 | 组 | 钩子 | 职责 |
 | --- | --- | --- |
@@ -284,6 +313,19 @@ toast，都比“什么都不发生”更误导人。代价是 624 B 静态 RAM�
 | | `onAct(it)` | `K_ACT` 动作行的集中兜底：项自己没带函数时才走到这里（统一打日志/上报/按 `user` 分派） |
 
 设置类钩子直接返回自己菜单项的值即可（demo：`return g_motion->v;`）。
+
+**每个钩子都可以不填**，缺省行为如下（都不会崩）：
+
+| 字段 | 留空时 |
+| --- | --- |
+| `buildModel` | 菜单树是空的，屏上一片黑；唯一记故障位的（`MF_HOOK = 1024`） |
+| `init` / `dataTick` / `syncDone` / `dlgResult` / `changed` / `restored` / `groupClosed` / `onAct` | 事件直接丢掉（不报错、不排队） |
+| `motion` / `brightness` | 50（库的默认手感）/ 100（满对比度） |
+| `invert` / `calm` / `autoSleep` / `iconOn` | `false`（不反相 / 保留回弹 / 不擅自熄屏 / 图标画“灭”态） |
+| `drawHome` / `drawIcon` / `drawWidget` / `loadContent` | 该内容留黑；卡片框、转场、光标、进度条照常 |
+| `widgetCount` / `widgetAnchor` | 只有 1 屏（翻不过去）/ 屏幕中心 |
+| `temp` | 空串（主页温度槽位全是空格） |
+| `dlgContent` | 用引擎的通用对话框布局（`Item` 的 `dlgKind`/按钮标签） |
 
 ## 选项回调：状态在模型上，回调只做副作用
 
@@ -420,8 +462,8 @@ static void appChanged(const Item *it)
 `radioGroup` 的语义值重载把“值”和“下标”解耦：
 
 ```cpp
-static const int vals[3] = {10, 20, 30};   // 落盘存 10/20/30，不是 0/1/2
-g_theme = tact::radioGroup("THEME", sub, labels, vals, 3, 1);
+static int vals[3] = {10, 20, 30};         // 落盘存 10/20/30，不是 0/1/2
+g_theme = tact::radioGroup("THEME", sub, labels, vals, 1); // 三个数组同长，编译器核对
 
 tact::setValue(g_theme, 30);               // 按值选，不用记下标
 tact::setValueQuiet(g_theme, nvs.theme);   // 恢复同理
@@ -485,14 +527,18 @@ namespace tacti {
 static void buildModel() { g_nitems = g_nleaves = g_nswsprings = 0; /* 构造 + g_root + leaf */ }
 static void appInit()    { /* 数据冷启动 */ }
 // ... 其余钩子 ...
-const TactApp TACT_APP = {
-    buildModel, appInit,
-    appMotion, appBrightness, appInvert, appCalm, appAutoSleep, appIconOn,
-    drawHome, drawIcon,
-    appWidgetCount, appDrawWidget, appWidgetAnchor,
-    appDataTick, temp,
-    0, loadContent, appSyncDone, appDlgResult, // dlgContent 传 0 = 引擎通用对话框布局
-};
+constexpr TactApp makeApp()
+{
+  TactApp a{};              // 具名赋值：写错名字当场报错，漏填 = 走缺省
+  a.buildModel = buildModel;
+  a.init = appInit;
+  a.motion = appMotion;
+  a.brightness = appBrightness;
+  a.changed = appChanged;
+  // ... 其余钩子按需填；不填的都走缺省行为（见 §5 的缺省表）
+  return a;
+}
+const TactApp TACT_APP = makeApp();
 } // namespace tacti
 ```
 

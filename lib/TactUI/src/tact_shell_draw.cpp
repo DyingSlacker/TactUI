@@ -238,8 +238,10 @@ static void drawIcons()
       continue;
     if (!sel || fabsf(card.lo.x - (float)X) > 5.f)
       frameRect(X, 15, 28, 26);
-    TACT_APP.drawIcon(n, X + 5 + on, 19 + on - lift, sel ? clampf(since / .45f) : 1.f,
-                      TACT_APP.iconOn(n));
+    // 图标画笔与“亮/灭”都是应用内容：没接就只留卡片框，别空调用。
+    if (TACT_APP.drawIcon)
+      TACT_APP.drawIcon(n, X + 5 + on, 19 + on - lift, sel ? clampf(since / .45f) : 1.f,
+                        TACT_APP.iconOn && TACT_APP.iconOn(n));
   }
   rect(foot, 46, 128, 1);
   const int rise = JR((1.f - clampf(since / .16f)) * 8.f);
@@ -476,8 +478,11 @@ static void zoomCard(PageFn page, float z, R f)
   const int W = X2 - X, H = Y2 - Y;
   rect(X - 1, Y - 1, W + 4, H + 4, 0);
   if (p < .22f)
-    TACT_APP.drawIcon(pick, JR(X + W / 2.f) - 9, JR(Y + H / 2.f) - 9, 1.f,
-                      TACT_APP.iconOn(pick));
+  {
+    if (TACT_APP.drawIcon)
+      TACT_APP.drawIcon(pick, JR(X + W / 2.f) - 9, JR(Y + H / 2.f) - 9, 1.f,
+                        TACT_APP.iconOn && TACT_APP.iconOn(pick));
+  }
   else
   {
     Zx = X + W / 2.f;
@@ -736,8 +741,9 @@ static void pageDraw()
 {
   if (zoomPage == 1)
   {
-    TACT_APP.drawWidget(0, 1.f);
-    const R r = TACT_APP.widgetAnchor(0);
+    if (TACT_APP.drawWidget) // 内容缺省：空白小组件页，光标卡片照样画
+      TACT_APP.drawWidget(0, 1.f);
+    const R r = TACT_APP.widgetAnchor ? TACT_APP.widgetAnchor(0) : makeR(63, 31, 2, 2);
     drawFocus(&r);
   }
   else
@@ -790,9 +796,12 @@ static void draw()
       const float q = widgetPos.x;
       const int dir = g_widget > g_widgetFrom ? 1 : -1;
       SLIDE_Y = -dir * JR(q * 64.f);
-      TACT_APP.drawWidget(g_widgetFrom, vis);
+      // 缺省（没接 drawWidget）：翻页位移照算，只是没有内容可画。
+      if (TACT_APP.drawWidget)
+        TACT_APP.drawWidget(g_widgetFrom, vis);
       SLIDE_Y = dir * JR((1.f - q) * 64.f);
-      TACT_APP.drawWidget(g_widget, vis);
+      if (TACT_APP.drawWidget)
+        TACT_APP.drawWidget(g_widget, vis);
       SLIDE_Y = 0;
     }
     else
@@ -803,12 +812,14 @@ static void draw()
       if (c < .999f)
       {
         SLIDE_Y = -JR(c * 64.f);
-        TACT_APP.drawHome(vis);
+        if (TACT_APP.drawHome) // 缺省：主页留黑，转场本身照走
+          TACT_APP.drawHome(vis);
       }
       if (c > .001f)
       {
         SLIDE_Y = JR((1.f - c) * 64.f);
-        TACT_APP.drawWidget(g_widget, 1.f);
+        if (TACT_APP.drawWidget)
+          TACT_APP.drawWidget(g_widget, 1.f);
       }
       SLIDE_Y = 0;
     }

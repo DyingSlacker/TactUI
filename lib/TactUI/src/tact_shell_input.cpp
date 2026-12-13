@@ -144,7 +144,8 @@ void step(int dir)
       return; // 屏间滑动中冻结上下导航（与 iconsZoomBusy 同款）
     else if (dir > 0)
     {
-      if (g_widget + 1 < TACT_APP.widgetCount())
+      // 小组件屏数缺省 1 屏：没接 widgetCount 就上不去，等效于“只有主页”
+      if (g_widget + 1 < (TACT_APP.widgetCount ? TACT_APP.widgetCount() : 1))
         startWidgetSlide(g_widget + 1);
       else
         nudge.v += 80; // 最后一屏：夹住 + 边缘轻推

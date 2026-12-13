@@ -57,7 +57,10 @@ void tact_ui_init()
 
   g_changeCalls = 0;
   g_modelFault = MF_NONE; // 每次冷启动重新统计本轮模型构建的问题
-  TACT_APP.buildModel();
+  if (TACT_APP.buildModel)
+    TACT_APP.buildModel();
+  else
+    g_modelFault |= MF_HOOK; // 必填钩子缺失：树是空的，记一笔让 modelFault() 查得出
   // 空槽兜底：必须在 normalizeRadios/verifyAdjacency 之前——它们都要遍历列表，
   // 而应用少填一格时那些位置还是 nullptr。
   fillNulls();
@@ -115,7 +118,8 @@ void tact_ui_init()
     addSpring(&g_switchSprings[i]);
 
   // 应用侧数据冷启动：填充采样缓冲、初始化主页大数字槽位、复位采样计数。
-  TACT_APP.init();
+  if (TACT_APP.init) // 可选：应用的一次性初始化（时钟/外设/采样缓冲）
+    TACT_APP.init();
 
   screen = SC_BOOT;
   clockT = idle = charge = 0;
@@ -166,7 +170,8 @@ void tact_present(uint8_t *out, int *contrast)
   {
     // 直接按 U8g2 的 page 布局生成字节：每字节 8 行，LSB 在上。
     // 一次写入 1024 字节，省掉先 memset 再逐位 OR 的额外一遍扫描。
-    const int invertOn = TACT_APP.invert() ? 1 : 0; // INVERT
+    // 读值钩子缺省：反相关、亮度满格（黑底 OLED 上就是正常对比度）
+    const int invertOn = (TACT_APP.invert && TACT_APP.invert()) ? 1 : 0; // INVERT
     for (int page = 0; page < 8; page++)
     {
       // U8g2 全缓冲的 page 步长 = pixel_buf_width = 8*tile_width = 128 字节，
@@ -186,7 +191,9 @@ void tact_present(uint8_t *out, int *contrast)
   }
   if (contrast)
   {
-    const float lum = (.45f + .55f * TACT_APP.brightness() / 100.f) * (idle > 20.f ? .35f : 1.f);
+    const float lum =
+        (.45f + .55f * (TACT_APP.brightness ? TACT_APP.brightness() : 100) / 100.f) *
+        (idle > 20.f ? .35f : 1.f);
     *contrast = clampi(JR(255.f * lum), 0, 255);
   }
 }
