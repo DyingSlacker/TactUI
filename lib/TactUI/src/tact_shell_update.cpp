@@ -299,13 +299,13 @@ static void updateSampling(float dt, Item *it)
   if (loading <= 0.f && !floatActive())
     g_shownLoad = false;
   spin += dt;
-  if (it->kind == K_OPTS)
+  if (it && it->kind == K_OPTS)
     wheel.t = (float)it->i;
   show.t = (screen == SC_BOOT || screen == SC_SLEEP) ? 0.f : 1.f;
   // 进度条按项的取值域归一成 0..100：默认域 0..100 时 100*(v-0)/(100-0) 与 v
   // 逐位相等（整数结果在 float 里可精确表示），所以冻结画面一个像素都不动；
   // 换了 min/max 之后条长也仍然是对的。
-  bar.t = it->kind == K_NUM
+  bar.t = (it && it->kind == K_NUM)
               ? 100.f * (float)(it->v - it->vmin) / (float)(it->vmax - it->vmin)
               : 0.f;
 }
@@ -316,8 +316,8 @@ static void updateFeedback(bool plain)
   for (int i = 0; i < g_nleaves; i++)
   {
     Item *m = g_leaves[i];
-    if (!m->a)
-      continue;
+    if (!m || !m->a)
+      continue; // 叶子表里出现空指针（addLeaf 已挡，这里是第二道）
     if (m->a->t != (m->on ? 1.f : 0.f))
     {
       m->a->response = MOVE * (plain ? 1.f : (m->on ? 1.35f : .7f));
@@ -365,7 +365,7 @@ static void updateFeedback(bool plain)
     }
   }
   // 子窗滚动：光标越出 3 行窗口就跟着走，与参考稿的 ks 弹簧同步。
-  if (g && it->kidOf)
+  if (g && it && it->kidOf)
   {
     const float j = (float)it->kidIdx;
     if (j < accScroll.t)
@@ -380,7 +380,7 @@ static void updateFeedback(bool plain)
   // 滚动条：展开时按子项窗口算，收起时按顶层行数（参考稿的 kn / nTop）。
   const int nTop = topCount(lvl());
   const int kn = g ? g->subCount : 0;
-  thumb.t = g ? (it->kidOf && kn > 1 ? (float)it->kidIdx / (float)(kn - 1) : 0.f)
+  thumb.t = g ? (it && it->kidOf && kn > 1 ? (float)it->kidIdx / (float)(kn - 1) : 0.f)
               : (nTop > 4 ? (float)lvl().sel / (float)(nTop - 1) : 0.f);
   thumbShow.t = (screen == SC_LIST && (g ? kn > 3 : nTop > 4) && scrollLeft > 0.f) ? 1.f : 0.f;
   tick.t = (toast.x > .8f && toastIcon) ? 1.f : 0.f;

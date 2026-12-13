@@ -30,6 +30,11 @@ static const char *kEmptyOpts[1] = {""};
 // K_INFO（会弹空 toast）：空行不做事，是最不容易误导人的表现。
 static Item g_nullSlot;
 static Item g_nullKid[CAP_ACC_KIDS];
+// 空槽专用的“什么都不做”。空槽是 K_ACT，按 OK 会走 runAct()，而 act 为空时
+// 会落到应用的 TactApp.onAct——一个引擎自动补出来的空行去通知“我这行被按了”，
+// 应用既没法处理（n 是空串、user 是空指针）也没法干净地忽略。挂一个空函数，
+// 让“空槽按了没事”这句话真正成立。
+static void noopAct(Item *) {}
 
 Item *mk(const char *n, Kind k)
 {
@@ -289,6 +294,7 @@ void fillNulls()
   g_nullSlot = Item();
   g_nullSlot.n = "";
   g_nullSlot.kind = K_ACT;
+  g_nullSlot.act = noopAct; // 按下 OK 什么也不发生，也不打扰 TactApp.onAct
   fillNullSlots(g_root, ROOT_COUNT, 0);
 }
 
@@ -299,24 +305,44 @@ void normalizeRadios()
   for (int i = 0; i < g_nitems; i++)
   {
     Item *g = &g_items[i];
-    if (g->kind != K_ACC || !accRadio(g))
+    if (g->kind != K_ACC)
+      continue;
+    // 先补空子项：newAcc 在建的时候就填过一遍，但 tact::item(n, K_ACC) + 自己的
+    // 子表可以绕开它。行为保持一致——顶成空白复选行并写回数组，别让 accOns /
+    // accSel / 位图存取各自去猜一个空指针该怎么算。
+    if (g->sub)
+      for (int k = 0; k < g->subCount && k < CAP_ACC_KIDS; k++)
+        if (!g->sub[k])
+        {
+          g_modelFault |= MF_ACCCOUNT;
+          g_nullKid[k] = Item();
+          g_nullKid[k].n = "";
+          g_nullKid[k].kind = K_CHECK;
+          g_nullKid[k].kidOf = g;
+          g_nullKid[k].kidIdx = (uint8_t)k;
+          g->sub[k] = &g_nullKid[k];
+        }
+    if (!accRadio(g))
       continue;
     int keep = -1;
     for (int k = 0; k < g->subCount; k++)
     {
-      if (!g->sub[k]->on)
+      if (!g->sub[k] || !g->sub[k]->on) // 手写的 sub 表可能带空槽
         continue;
       if (keep < 0)
         keep = k;
       else
         g->sub[k]->on = false;
     }
-    if (keep < 0)
+    if (keep < 0 && g->sub[0])
       g->sub[0]->on = true;
   }
 }
 const char *accCount(const Item *g)
 {
+  // 空指针/空组返回空串：绘制端照旧 width()+text()，空串自然不落一个像素。
+  if (!g || g->subCount <= 0)
+    return "";
   // 复选组报“已勾选/总数”。单选组不报数字：组内恒有一个勾、圆环上已经看得见，
   // 右边直接留给展开箭头；而且“第几项”容易跟 value() 的语义值（10/20/30）混。
   // 返回空串而不是 nullptr：绘制端照旧 width()+text()，空串自然不落一个像素。
@@ -340,6 +366,14 @@ Item *newDlg(const char *title, const char *body, int kind, const char *ok, cons
 }
 void addLeaf(Item *it)
 {
+  // 空指针不能进表：resetAll / updateFeedback 逐项解引用它（tact::leaf(0) 是
+  // 公开 API，撞在“下一次复位”或“下一帧开关弹簧”上）。静默跳过不是好答案——
+  // 调用方会以为这一行已经在表里了，记一笔 MF_LEAVES 让它查得出。
+  if (!it)
+  {
+    g_modelFault |= MF_LEAVES;
+    return;
+  }
   if (g_nleaves >= CAP_LEAVES)
   {
     // 进不了叶子表 = 弹簧不跟随 on 变化、resetAll 也不会复位它。
@@ -398,6 +432,8 @@ void resetAll()
   for (int k = 0; k < g_nleaves; k++)
   {
     Item *it = g_leaves[k];
+    if (!it) // 应用直接写了 g_leaves（addLeaf 已挡空，这里是第二道）
+      continue;
     if (it->kind == K_TIME)
     {
       it->time[0] = it->deftime[0];
@@ -490,7 +526,7 @@ bool setIndex(Item *g, int i, bool notify)
 {
   if (!g || g->kind != K_ACC || !accRadio(g) || i < 0 || i >= g->subCount)
     return false;
-  if (g->sub[i]->on)
+  if (!g->sub[i] || g->sub[i]->on) // 空子项：不猜、不改
     return false;
   selectRadio(g->sub[i]);
   if (notify)
@@ -520,7 +556,7 @@ int accBits(const Item *g)
   if (!g || !g->sub)
     return 0;
   for (int i = 0; i < g->subCount && i < 31; i++)
-    if (g->sub[i]->on)
+    if (g->sub[i] && g->sub[i]->on)
       b |= (1 << i);
   return b;
 }
@@ -528,7 +564,7 @@ int accBitOf(const Item *g, int i)
 {
   if (!g || !g->sub || i < 0 || i >= g->subCount)
     return 0;
-  return g->sub[i]->on ? 1 : 0;
+  return (g->sub[i] && g->sub[i]->on) ? 1 : 0;
 }
 // 整组按位图写一次。只动 K_CHECK 子项（单选组的互斥归 setIndex），末尾只回调
 // 一次、且报的是组本身（这是“整组换了一份状态”，不是某一行被点了一下）。
@@ -541,7 +577,7 @@ bool setAccBits(Item *g, int b, bool notify)
   {
     // 只写复选行。混组（check + radio）在 newAcc 里已置 MF_ACCMIX，这里跳过
     // 非 K_CHECK 子项，免得把单选行的“互斥不变式”从旁边绕过去一半。
-    if (g->sub[i]->kind != K_CHECK)
+    if (!g->sub[i] || g->sub[i]->kind != K_CHECK)
       continue;
     const bool on = ((b >> i) & 1) != 0;
     if (g->sub[i]->on == on)
@@ -694,6 +730,12 @@ bool pushLevel(Item **items, int count)
     g_modelFault |= MF_ACCCOUNT;
     count = 0;
   }
+  // 零行的层不进入：空列表没有可框的焦点，cur() 也就无从取值——返回空指针会把
+  // update/draw 一整条链的空解引用都引出来（ESP32 上就是重启）。表现是“按 OK
+  // 没反应”，和一行空白行同款，但不会崩。newGroup 把“空表 + 正数项数”归一成
+  // 0 之后正好走这里，所以空分组从“构造期崩”变成“按下去不动”也是这条。
+  if (count <= 0)
+    return false;
   closeGroup(false); // 换层必须收起展开组：新层的 items 里没有它的子项
   camGlide = false;  // 新层的 cam 是全新弹簧，滑行模式不继承
   Level &n = g_levels[++g_depth];
@@ -802,6 +844,8 @@ static R anchorHome(Item *) { return makeR(8, 55, 70, 3); }
 static R anchorIcons(Item *) { return makeR((float)(2 + (pick % 4) * 32), 15.f, 28.f, 26.f); }
 static R anchorListAt(const Level &L, Item *it)
 {
+  if (!it) // 列表层里出现空指针（应用运行期改了 items）：给一个 2×2 的框，不崩
+    return makeR(1, 1, 2, 2);
   // 卡片目标用**目标几何**（rowYT + cam.t）：卡片先到、内容随后跟上，是列表
   // 一贯的手感（参考稿的 hT + cam.t + ks.t 同理）。展开组的相机目标在同一帧
   // 就算成“父行置顶”，所以整组开合看起来是页面滑动与子项长高同一个动作。
@@ -817,6 +861,8 @@ static R anchorPanel(Item *) { return makeR(2, 2, 122, 58); }
 static R anchorDialog(Item *it)
 {
   // 与 dlgBody 按钮框同步：卡片 y=6 + 32 = 38。
+  if (!it) // 对话框项丢了（运行期换树）：退回单键的位置
+    return makeR(40, 38, 48, 15);
   if (!it->btnCancel)
     return makeR(40, 38, 48, 15); // 单键居中
   return makeR((float)choice == 0 ? 14.f : 70.f, 38.f, choice == 0 ? 48.f : 44.f, 15.f);

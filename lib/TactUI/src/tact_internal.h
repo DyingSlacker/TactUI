@@ -349,7 +349,16 @@ extern const PageDesc PAGES[];
 // ---------------------------------------------------------------------------
 inline Level &lvl() { return g_levels[g_depth]; }
 inline Item *cur() { return lvl().items[lvl().sel]; }
-inline bool iconOn(const Item *it) { return it->kind == K_SWITCH ? it->on : true; }
+// “当前行是某种类型”。cur() 可能为空（应用运行期改了 items/根表，或层是空的），
+// 而按键路径上有七八处 cur()->kind —— 一行判空就把这一类空解引用集中掉。
+inline bool curIs(Kind k)
+{
+  Item *c = cur();
+  return c && c->kind == k;
+}
+// 图标亮/灭：缺省 true（不是开关的行没有“灭”态）。空指针返回 false —— 空槽与
+// 没填的根表位置都可能是 0，应用侧的 iconOn(n) 往往直接丢 g_root[n] 进来。
+inline bool iconOn(const Item *it) { return it ? (it->kind == K_SWITCH ? it->on : true) : false; }
 
 // ---------------------------------------------------------------------------
 // 展开组几何：行高不再恒定 16px——子项按自己的高度弹簧从 0 长到 16px。

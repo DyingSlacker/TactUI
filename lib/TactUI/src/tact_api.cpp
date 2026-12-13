@@ -57,6 +57,11 @@ void tact_ui_init()
 
   g_changeCalls = 0;
   g_modelFault = MF_NONE; // 每次冷启动重新统计本轮模型构建的问题
+  // 模型池的计数器由引擎清零。这是 tact_ui_init “重复调用等价于冷启动”的一部分：
+  // 以前只有 demo 的 buildModel 顺手清，第三方漏了那一行，第二次 init 就会接着
+  // 上一次的数量往下建——若干次之后项池撑满，后续项全落到同一个故障槽（屏上
+  // 是一整棵树变成同一行），而且故障位只在那一刻才亮。
+  g_nitems = g_nleaves = g_nswsprings = 0;
   if (TACT_APP.buildModel)
     TACT_APP.buildModel();
   else

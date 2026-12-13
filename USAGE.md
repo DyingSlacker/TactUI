@@ -229,7 +229,8 @@ BACK 收起并回到父行。收起用 `.19`
 展开组子项 5。超限**不再静默**：构造器、`addLeaf()`、`put()` 溢出时置 `MF_*`，
 `tact::modelFault()` 非 0 就说明这棵菜单树已经和代码意图不一致了。
 
-故障位（`g_modelFault` 已加宽到 `uint16_t`）：`1` 项池满 / `2` 叶子表满 /
+故障位（`g_modelFault` 已加宽到 `uint16_t`）：`1` 项池满 /
+`2` 叶子表满（含 `tact::leaf(nullptr)`：空指针不进表，记一笔让调用方查得出）/
 `4` 开关弹簧池满 / `8` 展开组构造非法 / `16` 选项数非法（<1 或 >`CAP_OPTS`）/
 `32` 展开组混用（check + radio）/ `64` `put()` 容量不足 /
 `128` **展开组子项没紧跟父项**（`verifyAdjacency()` 在每次 `tact_ui_init` 末尾
@@ -252,12 +253,16 @@ BACK 收起并回到父行。收起用 `.19`
 
 | 位置 | 表现 | 故障位 |
 | --- | --- | --- |
-| 根表 / 普通组子表里的空槽 | `tact_ui_init` 末尾填成一行空白动作行（`K_ACT`，按 OK 无反应），光标能经过 | `512` |
-| 展开组子项数组里的空槽 | `newAcc()` 顶成空复选行（按 `kidIdx` 各占一个），并写回数组 | `8` |
-| 普通组 `sub == nullptr` 但 `cnt > 0` | 归一成空组：进得去、看见一个空列表、BACK 能回来 | `8` |
+| 根表 / 普通组子表里的空槽 | `tact_ui_init` 末尾填成一行空白动作行（`K_ACT`，按 OK 无反应，**也不会惊动 `TactApp.onAct`**），光标能经过 | `512` |
+| 展开组子项数组里的空槽 | `newAcc()` 顶成空复选行（按 `kidIdx` 各占一个）并写回数组；绕开 `newAcc()` 手写的子表在 `tact_ui_init` 里补同一套 | `8` |
+| 普通组 `sub == nullptr` 但 `cnt > 0`，或 `cnt == 0` | 归一成空组，并且**进不去**：按 OK 没反应（零行的层没有可框的行，`cur()` 也就没有值可取） | `8` |
 
 为什么填 `K_ACT` 而不是 `K_OFF` 或 `K_INFO`：前者按下会睡眠、后者会弹一张空
-toast，都比“什么都不发生”更误导人。代价是 624 B 静态 RAM（一个空槽项 104 B +
+toast，都比“什么都不发生”更误导人。空槽还挂了一个**空函数**：空行是 `K_ACT`，
+按下本该走 `runAct()`，而它没带函数时会落到 `TactApp.onAct` —— 引擎自动补出来的
+空行去喊“我这行被按了”，应用只能看到一个 `n == ""` 的项，既处理不了也忽略不干净。
+
+代价是 624 B 静态 RAM（一个空槽项 104 B +
 五个空子项槽 520 B），换来“误用不重启”。
 
 构造期还顺手归一了三处以前会“静默变成别的东西”的参数：
@@ -524,7 +529,8 @@ g_systemSub[8] = tact::action("BEEP", onBeep);
 ```cpp
 #include "tact_internal.h"
 namespace tacti {
-static void buildModel() { g_nitems = g_nleaves = g_nswsprings = 0; /* 构造 + g_root + leaf */ }
+// 不用自己清 g_nitems/g_nleaves/g_nswsprings：tact_ui_init 在调 buildModel 之前清
+static void buildModel() { /* 构造 + 填 g_root + leaf() */ }
 static void appInit()    { /* 数据冷启动 */ }
 // ... 其余钩子 ...
 constexpr TactApp makeApp()
@@ -615,7 +621,7 @@ tact_notify("SYNCED", TACT_TOAST_CHECK); // 任意任务调用；第二参数是
 
 | 函数 | 作用 |
 | --- | --- |
-| `tact_ui_init()` | 冷启动：初始化模型、弹簧、采样缓冲；可重复调用（等价冷启动） |
+| `tact_ui_init()` | 冷启动：初始化模型（含三个池计数器）、弹簧、采样缓冲；可重复调用（等价冷启动） |
 | `tact_key_down(k)` / `tact_key_up(k)` | 按键按下/松开沿；越界键忽略，确认/返回在松开沿生效 |
 | `tact_update(dt)` | 按真实秒数推进动画，`dt` 截断到 `[0, 33ms]` |
 | `tact_draw()` | 重画内部帧缓冲（每像素 1 字节） |

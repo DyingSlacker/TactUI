@@ -225,8 +225,11 @@ static void drawIcons()
   rect(head + 89, 5, 36, 1);
   rect(head + 89 + JR(clampf(pageA.x / 7.f, 0.f, 1.f) * 26.f), 4, 10, 3);
   rect(head, 11, 128, 1);
-  for (int n = 0; n < 8; n++)
+  // 按根表长度铺格子（不是写死 8）：空槽不画框，光标也走不到（输入层同一条上限）。
+  for (int n = 0; n < ROOT_COUNT; n++)
   {
+    if (!g_root[n])
+      continue;
     const bool sel = n == pick;
     const int tx = 2 + (n % 4) * 32;
     // HTML: Math.round((Math.floor(n/4) - menu.x) * 128)，先乘后取整。
@@ -246,20 +249,23 @@ static void drawIcons()
   rect(foot, 46, 128, 1);
   const int rise = JR((1.f - clampf(since / .16f)) * 8.f);
   Item *selItem = g_root[pick];
-  clipTop = 49;
-  clipBottom = 62;
-  text(selItem->n, foot + 3, 52 + rise);
-  // 右下角只显示操作提示：可进入的子页面显示 >，开关显示当前状态，
-  // 其余（信息/关机/曲线等）不显示，去掉原来那行冗余状态文字。
-  if (selItem->sub || selItem->kind == K_CHART)
-    text(">", foot + 125 - width(">"), 52 + rise);
-  else if (selItem->kind == K_SWITCH)
+  if (selItem) // 空槽（应用在 init 之后改了根表）：这一行没有名字可写
   {
-    const char *v = selItem->on ? "ON" : "OFF";
-    text(v, foot + 125 - width(v), 52 + rise);
+    clipTop = 49;
+    clipBottom = 62;
+    text(selItem->n, foot + 3, 52 + rise);
+    // 右下角只显示操作提示：可进入的子页面显示 >，开关显示当前状态，
+    // 其余（信息/关机/曲线等）不显示，去掉原来那行冗余状态文字。
+    if (selItem->sub || selItem->kind == K_CHART)
+      text(">", foot + 125 - width(">"), 52 + rise);
+    else if (selItem->kind == K_SWITCH)
+    {
+      const char *v = selItem->on ? "ON" : "OFF";
+      text(v, foot + 125 - width(v), 52 + rise);
+    }
+    clipTop = 0;
+    clipBottom = 64;
   }
-  clipTop = 0;
-  clipBottom = 64;
 }
 
 // 图标：由笔划进度弹簧驱动（toast 用 tick、对话框用 dlgTick，共用同一套段表）。
@@ -365,6 +371,8 @@ static void dlgBody(int x, int y)
   // 收尾动画期间 screen 已离开 SC_DIALOG、cur() 回落到列表项，内容必须继续
   // 按记录下来的对话框项绘制，否则关闭的半路会突然变成一行的名字。
   const Item *it = dlgItem ? dlgItem : cur();
+  if (!it) // 对话框项与当前行都没了：只留卡片底/边框，不画内容
+    return;
   const char *ok = it->btnOk ? it->btnOk : "OK";
   switch (it->dlgKind)
   {
@@ -713,7 +721,11 @@ static void drawFocus(const R *fixed)
   if (toast.x > CARD_DRAW_MIN)
     return;
 
-  if (charge > 0.f && e < .01f)
+  // 没有当前行（空层/运行期改了 items）：只画一个空白焦点块，其余照常，
+  // 不让一次空指针把整帧的浮窗和滚动条一起带走。
+  if (!it)
+    rect(x, y, w, h, 2);
+  else if (charge > 0.f && e < .01f)
   {
     // 长按充能：焦点框内部从下往上被填白。
     rect(x, y, w, h, 0);
@@ -860,7 +872,7 @@ static void draw()
   drawFloatingCard();
 #if TACT_SELFTEST
   // 探针：本帧结束时的选中项类型（仅自检固件使用）。
-  g_dbgSelSwitch = (screen == SC_LIST && cur()->kind == K_SWITCH) ? 1 : 0;
+  g_dbgSelSwitch = (screen == SC_LIST && curIs(K_SWITCH)) ? 1 : 0;
 #endif
 }
 

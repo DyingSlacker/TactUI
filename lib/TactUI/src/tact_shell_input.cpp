@@ -62,8 +62,10 @@ void step(int dir)
     return;
   if (screen == SC_ICONS)
   {
+    // 上限用根表长度而不是写死 8：图标格是按 ROOT_COUNT 铺的，两个数字各改一半
+    // 就是“光标能走到空格上”（那格按 OK 没反应，但会占掉一次按键）。
     const int n = pick + dir;
-    if (n < 0 || n >= 8)
+    if (n < 0 || n >= ROOT_COUNT)
     {
       (dir > 0 ? card.lo : card.hi).v += dir * 130.f;
       return;
@@ -207,8 +209,9 @@ void step(int dir)
 static void confirm()
 {
   Item *it = cur();
-  if (!it)
-    return; // 空槽（init 已兜底，这里防运行时改坏）按 OK 什么也不做
+  // 不在入口处按 it 为空整条挡掉：HOME→图标页、面板/时间返回这些分支压根不用
+  // “当前行”。只在真正解引用它的分支里判（列表页）。以前是一个入口守卫，
+  // 结果运行期把根表某一格清掉之后，连主页按 OK 都进不去图标页。
   if (screen == SC_HOME)
   {
     screen = SC_ICONS;
@@ -223,10 +226,16 @@ static void confirm()
   else if (screen == SC_ICONS)
   {
     Item *c = g_root[pick];
+    if (!c) // 空槽（应用在 init 之后改了根表）：按 OK 什么也不做，不崩
+      return;
     if (c->kind == K_GROUP)
     {
       g_depth = 0; // 从图标页进入时一定是第一层（防止状态残留）
-      pushLevel(c->sub, c->subCount);
+      // 进层失败（空分组）必须原地不动：pushLevel 已经拒绝，但 screen 不能跟着
+      // 切过去——否则会落在“根层的列表”上（深度 0、8 行），看起来像是按空分组
+      // 打开了主菜单。失败的表现应当是“按下去没反应”。
+      if (!pushLevel(c->sub, c->subCount))
+        return;
       expand.x = expand.v = 0;
       screen = SC_LIST;
       zoomPage = 0;
@@ -267,14 +276,15 @@ static void confirm()
   }
   else if (screen == SC_DIALOG)
   {
-    const Item *it = cur();
     const int c = choice;
     screen = SC_LIST;
-    if (TACT_APP.dlgResult)
+    if (it && TACT_APP.dlgResult) // 对话框项丢了（运行期换树）就不回调
       TACT_APP.dlgResult(it, c);
   }
   else if (screen == SC_LIST)
   {
+    if (!it) // 空槽（init 已兜底，这里防运行期改坏）：按 OK 什么也不做
+      return;
     if (it->kind == K_ACC)
     {
       // 展开：子项紧跟在父项之后，光标直接落到第一个子项（与参考稿一致）；
@@ -528,7 +538,7 @@ void tact_key_down(TactKey k)
   if (k == TACT_OK)
   {
     press.t = 1;
-    if (screen == SC_LIST && cur()->kind == K_HOLD)
+    if (screen == SC_LIST && curIs(K_HOLD))
       holding = true;
   }
   if (k == TACT_BACK)
@@ -564,7 +574,7 @@ void tact_key_up(TactKey k)
     return;
   if (d.used || wasHolding)
     return;
-  if (k == TACT_OK && !(screen == SC_LIST && cur()->kind == K_HOLD))
+  if (k == TACT_OK && !(screen == SC_LIST && curIs(K_HOLD)))
     confirm();
   if (k == TACT_BACK)
     goBack();
