@@ -15,8 +15,12 @@ float toastWidth(const char *s, int icon)
   return min(128.f, errLook ? max(72.f, full) : full);
 }
 
-// 入队一条 toast。fromFocus=true：由用户点击连锁产生，从光标卡片形变展开；
-// false：外部通知，从中点的小卡片展开（不占用/复制光标卡片）。
+// 入队一条 toast。
+// **from / startX / fromFocus 目前都不影响画面**：toast 卡片一律由“光标四边弹簧”
+// 变形出来（drawFloatingCard），无论它是由用户点击连锁产生还是外部 tact_notify 投递。
+// 三者只被记进队列（from/startX 连读都没有），是“从哪张卡起弹”这个想法的遗骸。
+// 传它们不会让卡片从那个矩形飞出来——想让提示从某处出现，现在的做法是先把光标移到
+// 那儿（或改 drawFloatingCard 的起点，那是引擎侧改动）。
 // 注意：调用方必须持有临界区（tact_notify 可能来自其它任务）。
 void pushToast(const char *s, int icon, bool fromFocus, bool error, const R *from, float startX)
 {
@@ -28,6 +32,7 @@ void pushToast(const char *s, int icon, bool fromFocus, bool error, const R *fro
   m.icon = (uint8_t)icon;
   m.fromFocus = fromFocus;
   m.error = error;
+  // 只存不读（见函数头）。留着是为了不动跨层的入参签名，删它们要连 sayFrom() 一起改。
   m.from = from ? *from : makeR(63.f, 31.f, 2.f, 2.f);
   m.startX = startX;
   g_tqN++;
@@ -81,8 +86,9 @@ void popToast(bool cold)
   }
 }
 
-// 入一条提示并按需立即起弹。from=0 表示取当前光标卡片（点击连锁），
-// startX 用于让 toast 从加载框位置接续（.5），普通提示为 0。
+// 入一条提示并按需立即起弹。from=0 表示取当前光标卡片（点击连锁）——
+// 但注意：from/startX 现在只被存进队列、没有消费方（见 pushToast 的说明），
+// 传屏上任何矩形都不会改变卡片的起弹位置。
 // “队列是否为空 + 入队 + 是否立即起弹”必须在同一临界区内完成，
 // 否则并发 tact_notify 会插到中间，导致起弹了别人家的消息。
 void sayFrom(const char *s, int icon, const R *from, float startX, bool fromFocus, bool error,

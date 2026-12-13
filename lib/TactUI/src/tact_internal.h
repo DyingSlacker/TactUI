@@ -139,7 +139,9 @@ struct ToastMsg
 {
   char text[48];
   uint8_t icon;   // TactToastIcon：0=无，1=对勾（旧 check 布尔）
-  bool fromFocus; // true=从光标卡片形变；false=外部通知，从中点生成
+  // 下面三个字段**没有消费方**：toast 一律由光标四边弹簧变形出来（见 pushToast）。
+  // 保留它们是为了不动 sayFrom() 的入参签名（demo 在用），不是“以后再接”。
+  bool fromFocus; // 记录来源（用户点击连锁 / 外部通知），当前不参与绘制
   bool error;     // 错误提示：整张卡片按 ERROR 样式绘制，且常驻直到按键关闭
   R from;
   float startX; // 起弹位置：普通 0；加载框转 toast 时 .5（从加载框接续）
