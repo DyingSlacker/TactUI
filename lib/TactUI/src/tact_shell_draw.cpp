@@ -608,17 +608,7 @@ static void drawNumPanel(Item *it, float ex, float e, float row, const char *val
     {
       Slot &o = slots[p];
       const float q = o.s.x;
-      if (o.now == '-')
-      {
-        // 负号不做竖直滚动。字模里的 '-' 只有 1 行（3 倍字号 = 3px 高），滚动的
-        // 25px 里只有 13px 落在裁剪带内，于是屏上是“整条横杠在上边线上突然出现、
-        // 再往下掉一段”，跟数字那种一路可见的滚动不是一个东西。改成横向擦入：
-        // 位置钉死在静止位，宽度 0→9 长出来，进度直接借滚动弹簧的 |q|。
-        // 几何与 text() 画出来的横杠逐像素相同：字模第 1..3 列 × 第 3 行，字号 3 →
-        // x = dx+3、y = 22+9 = 31、9×3px。改字模或 DIGIT_STEP 时要跟着看这里。
-        rect(dx + 3.f, 31.f, 9.f * clampf(1.f - fabsf(q)), 3.f);
-      }
-      else if (o.now == '.')
+      if (o.now == '.')
       {
         // 小数点单独画方块：字库里的 '.' 是 2×2 个像素点，3 倍字号下只有 6×6，
         // 夹在 21px 高的数字中间像一颗噪点。数字槽仍走 text，所以 1 倍字号的
@@ -627,12 +617,7 @@ static void drawNumPanel(Item *it, float ex, float e, float row, const char *val
       }
       else if (o.now != ' ')
         text(charStr(o.now), dx, 22 + q * DIGIT_STEP, 3, 2);
-      if (o.old == '-' && fabsf(q) > .02f)
-      {
-        // 负号退出：原地把宽度擦回去（9→0），与擦入同一套几何，见上面的说明。
-        rect(dx + 3.f, 31.f, 9.f * clampf(fabsf(q)), 3.f);
-      }
-      else if (o.old != ' ' && fabsf(q) > .02f)
+      if (o.old != ' ' && fabsf(q) > .02f)
       {
         // 旧数字用更内层的裁剪带：它正往边框方向滚出去，贴边时被切出的
         // 1 行像素会随取整一闪一闪。内层裁剪让它提前干净地消失。
