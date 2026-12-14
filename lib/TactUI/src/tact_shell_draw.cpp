@@ -590,18 +590,53 @@ static void drawTimePanel(Item *it, float ex, float e, float row)
   }
 }
 
+// 面板里那串数字的排版：数字 6k、小数点 1.5k+4.5 —— k=1 是字库原样的 6px 格，
+// k=3 是面板的 9px 窄槽。**“放大”那一段和“槽位”那一段必须共用这一套**：
+// 字库的 '.' 按整格 6k 推进，若放大时用它、落定后换成窄槽，点右边那几位会在
+// 一帧之内整体左跳一个字宽（实测 "1.8" 的 '8' 跳 11px，左边的 '1' 只跳 4px，
+// 因为位移全落到点右边）—— 眼睛看到的就是“放大到一半顿一下”。
+static inline float numDotAdv(float k) { return 1.5f * k + 4.5f; }
+
+// 按同一套推进画整串。小数点画方块：k=1 时退化成字库那个 2×2（位置、大小都
+// 对得上，所以动画第一帧与列表行逐像素相同），k=3 时正好是槽位那个 4×4
+// （x+1, y+15, 4×4）。中间线性过渡，于是“点从 2×2 长到 4×4”也是连续的，
+// 不会在接缝处突然缩一下。
+static void drawNumValue(const char *s, float x, float y, float k)
+{
+  for (const char *p = s; p && *p; ++p)
+  {
+    if (*p == '.')
+    {
+      rect(x + 1.f, y + 5.f * k, k + 1.f, k + 1.f);
+      x += numDotAdv(k);
+    }
+    else
+    {
+      text(charStr(*p), x, y, k, 2);
+      x += 6.f * k;
+    }
+  }
+}
+
 // NUM：e<.95 时整串数字滑向居中放大，e>.95 后逐位滚动 + 底部进度条。
 static void drawNumPanel(Item *it, float ex, float e, float row, const char *value)
 {
   const float k = max(1.f, lerpf(1.f, 3.f, ex));
   // 小数点只占 9px（数字 18px）：3 倍字号下点本身才 3px，给满一格会把 "0.35"
-  // 摊成 "0 . 3 5"。所以整串的实际占宽比 width() 少 9px/个点。dots = 0 时下面
-  // 三个式子与改前逐位相同——整数行的像素一个都不动。
+  // 摊成 "0 . 3 5"。整串占宽用与绘制同一套推进算（末尾字符的右留白不计，与
+  // width() 同口径）；dots = 0 时它等于 width(value, 3)，整数行一个像素都不动。
   int dots = 0;
+  float wv = -3.f;
   for (const char *q = value; q && *q; q++)
+  {
     if (*q == '.')
+    {
       dots++;
-  const float wv = width(value, 3.f) - 9.f * (float)dots;
+      wv += numDotAdv(3.f);
+    }
+    else
+      wv += 18.f;
+  }
   const float vx = lerpf(121.f - width(value), 64.f - wv / 2.f, ex), vy = lerpf(row + 4, 22, ex);
   if (e > .95f)
   {
@@ -650,8 +685,12 @@ static void drawNumPanel(Item *it, float ex, float e, float row, const char *val
     clipTop = 0;
     clipBottom = 64;
   }
+  else if (dots)
+    // 带小数点：逐字符按上面的推进画。整串一次 text() 会把点按整格摊开，
+    // 落定后换成窄槽时点右边整体左跳（见 numDotAdv 的说明）。
+    drawNumValue(value, vx, vy, k);
   else
-    text(value, vx, vy, k, 2);
+    text(value, vx, vy, k, 2); // 纯整数：整串一次画，与改前逐像素相同
   if (e > .5f)
   {
     const float a = clampf((e - .5f) * 2.f);
