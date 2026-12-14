@@ -1,5 +1,7 @@
 # TactUI - 128x64 OLED 小屏 UI 库
 
+**⚠AI Slop警告**
+
 一个适用于 128×64 单色 OLED 的弹簧动效 UI 引擎：硬件无关内核 + ESP32-C3/SSD1306 平台层，内置确定性 FNV-1a 像素基线自检、便于Agent验证画面一致性。
 
 动画全部是二阶弹簧按真实 `dt` 的积分，不是时间轴；内核不读时钟、不碰外设、不用堆，同一份按键脚本必然产出逐字节相同的帧 —— 所以**画面改动能用哈希验收**，人和 agent 都能自动回归。
@@ -14,8 +16,6 @@
 </p>
 
 <p align="center"><sub>主页 / 图标页 / 列表 / 数值面板 / 单选展开 / 纯显示小组件。这些帧由 PC 端验证器渲染，与实机输出逐字节一致。</sub></p>
-
-**⚠AI Slop警告**
 
 工程分三层：
 
@@ -34,8 +34,10 @@
 │  ├─ src/tact_config.h     容量常量 CAP_*（编译期 static_assert 卡住）
 │  └─ src/tact_*.cpp        弹簧 / 画布 / 卡片 / 导航 / 面板 / 转场 / 状态
 ├─ lib/TactUI_Arduino/      平台层：SSD1306（Wire 1MHz）+ 按键 + 异步刷屏 worker
+├─ src/main.cpp             入口：setup() 起平台层，loop() 交给平台层
 ├─ src/demo_app.cpp         应用内容：菜单树、图标、主页、展板、对话框
-├─ src/main.cpp             入口 + TACT_SELFTEST 脚本化自检
+├─ src/demo_probe.*         自检探针：回调计数 / 只建不上屏的测试项 / 脚本导出面
+├─ src/selftest.*           自检脚本（~1000 行，仅 -DTACT_SELFTEST=1 编译）
 ├─ tools/capture_selftest.py  串口抓取自检输出
 ├─ tools/selftest_capture_latest.txt  当前像素基线
 ├─ docs/screenshots/        README 用的渲染帧
@@ -97,7 +99,7 @@ git diff --stat tools/selftest_capture_latest.txt    # 空 = 与基线逐字节�
 
 ### 1. 像素结果可验收
 
-内核不读时钟，固定 `dt` + 固定按键脚本必然产生逐字节相同的帧缓冲。冻结脚本（`runSelftest()`）在每次修改后重新跑，`ALL/TAIL` 与全部段落哈希构成回归门；任何意外差异都能定位到具体段落。
+内核不读时钟，固定 `dt` + 固定按键脚本必然产生逐字节相同的帧缓冲。冻结脚本（`src/selftest.cpp` 的 `runSelftest()`）在每次修改后重新跑，`ALL/TAIL` 与全部段落哈希构成回归门；任何意外差异都能定位到具体段落。
 
 ### 2. 内核与硬件、内容彻底解耦
 

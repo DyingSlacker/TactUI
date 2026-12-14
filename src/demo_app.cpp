@@ -11,6 +11,8 @@
 
 #include "tact_internal.h"
 
+#include "demo_probe.h" // 自检探针（正式固件里全是内联空实现/编译期常量）
+
 namespace tacti {
 
 // ---------------------------------------------------------------------------
@@ -37,29 +39,54 @@ static int chartY(float v) { return JR(clampf(40.f - (v - 24.6f) * 11.f, 20.f, 6
 // ---------------------------------------------------------------------------
 // 菜单模型：命名项指针与子表是 demo 内容；构造器（mk/newNum/...）由引擎提供。
 // ---------------------------------------------------------------------------
-static Item *g_bright, *g_volume, *g_vibrate, *g_timer, *g_motion, *g_wireless, *g_invert, *g_autoSleep, *g_calm;
+static Item *g_volume, *g_vibrate, *g_timer, *g_motion, *g_wireless, *g_autoSleep, *g_calm;
+Item *g_bright; // BRIGHTNESS 数值行：自检脚本要写它（见 demo_probe.h）
+Item *g_invert; // INVERT 开关：同上
 static Item *g_erase; // ERASE 对话框：确认后复位全部设置
-static Item *g_dlgSub[4]; // 对话框变体演示（完成/询问/警告/错误），自检脚本也用它
+Item *g_dlgSub[4]; // 对话框变体演示（完成/询问/警告/错误），自检脚本用它直接打开某个变体
 static Item *g_displaySub[7], *g_soundSub[9], *g_systemSub[12], *g_timeSub[2];
 static Item *g_gamma, *g_offset; // 正常固件的定点小数演示行（自检树不建这两行）
-#if TACT_SELFTEST
-// 只建不挂的动作行与数值行：自检固件的菜单树是冻结的（加一行就改像素），
-// 所以新机制用“构造出来但不上屏”的项来验，见 ACT 段。
-static Item *g_actFn, *g_actNull, *g_rng, *g_fnum;
-#endif
 // 动作行的回调（定义在 appChanged 附近）：buildModel 里要拿它的地址。
 static void appBeep(Item *it);
-static Item *g_theme;  // 单选组（THEME → DARK/LIGHT/AUTO）
-static Item *g_alerts; // 复选组（ALERTS → 5 个勾选项），自检校验复选组文案
-#if TACT_SELFTEST
-// 设置提交回调的累计次数：appInit 清零，与引擎的 g_changeCalls 同步归零。
-// 只服务自检，正式固件里不需要这个计数器（从前它无条件 +1，白占热路径）。
-static int g_changes = 0;
-static int g_restores = 0; // restored() 被调了几次：批量恢复只应报一次
-static int g_groups = 0;      // groupClosed() 被调了几次
-static int g_groupChanges = 0; // 其中“这一趟真的改过”的次数
-static int g_acts = 0;        // 动作行被触发的次数（含集中兜底）
-#endif
+// 下面几个是“自检脚本要看的内容句柄”：正式固件里没人从外部引用，自检固件里
+// 经 demo_probe.h 的声明放开给 src/demo_probe.cpp（取句柄、取文案）。
+// 只建不上屏的测试项（RNG/FIX/PING/PONG）不在这个文件里，见 demo_probe.cpp。
+Item *g_theme;  // 单选组（THEME → DARK/LIGHT/AUTO）
+Item *g_alerts; // 复选组（ALERTS → 5 个勾选项），自检校验复选组文案
+
+// 正式固件在 SYSTEM 末尾追加的那一段：TOAST / DIALOG / BEEP / GAMMA / OFFSET。
+// 单独成函数是因为自检固件的 SYSTEM 必须冻结在 6 项（加一行就改像素），
+// 由 demo_probe::kFrozenTree 决定调不调；它不是测试代码，是 demo 内容的一部分。
+static void buildSystemExtras()
+{
+  // 图标动画选项测试：TOAST 组四个 K_INFO 各带一种图标，OK 即弹对应动画。
+  static Item *toastSub[4];
+  static const char *toastNames[4] = {"CHECK", "CROSS", "WARN", "PARTY"};
+  for (int i = 0; i < 4; i++)
+  {
+    Item *ti = mk(toastNames[i], K_INFO);
+    ti->icon = (uint8_t)(i + 1); // TACT_TOAST_CHECK..PARTY
+    toastSub[i] = ti;
+    addLeaf(ti);
+  }
+  g_systemSub[6] = newGroup("TOAST", toastSub, 4);
+  g_systemSub[7] = newGroup("DIALOG", g_dlgSub, 4);
+  // 动作行演示：按 OK 直接调 appBeep（不换层、不弹固定文案，由应用自己决定反馈）。
+  g_systemSub[8] = tact::action("BEEP", appBeep);
+
+  // 定点小数行演示：
+  //   GAMMA   1.8   —— dec=1，域 0.8..2.5，每次 ±0.1
+  //   OFFSET -0.35  —— dec=2 且带负号，域 -0.50..0.50，每次 ±0.05
+  // 与整数行是同一个 kind：样式、面板、步进、夹取完全一样，只有显示多一个小数点。
+  g_gamma = tact::fnum("GAMMA", 18, 8, 25, 1, 1);
+  g_offset = tact::fnum("OFFSET", -35, -50, 50, 5, 2);
+  g_gamma->user = "gamma";   // 存档用的稳定 key（n 是屏上文案，改文案不能弄坏 key）
+  g_offset->user = "offset";
+  addLeaf(g_gamma);
+  addLeaf(g_offset);
+  g_systemSub[9] = g_gamma;
+  g_systemSub[10] = g_offset;
+}
 
 static void buildModel()
 {
@@ -158,39 +185,11 @@ static void buildModel()
   g_dlgSub[3] = newDlg("NO LINK", "CHECK WIRELESS", TACT_DLG_ERROR, 0, 0);
   for (int i = 0; i < 4; i++)
     addLeaf(g_dlgSub[i]);
-#if TACT_SELFTEST
-  g_root[3] = newGroup("SYSTEM", g_systemSub, 6);
-#else
-  // 图标动画选项测试（仅正常固件；自检固件保持冻结菜单树，哈希基线不动）：
-  // SYSTEM 末尾追加 TOAST 组，四个 K_INFO 各带一种图标，OK 即弹对应动画。
-  static Item *toastSub[4];
-  static const char *toastNames[4] = {"CHECK", "CROSS", "WARN", "PARTY"};
-  for (int i = 0; i < 4; i++)
-  {
-    Item *ti = mk(toastNames[i], K_INFO);
-    ti->icon = (uint8_t)(i + 1); // TACT_TOAST_CHECK..PARTY
-    toastSub[i] = ti;
-    addLeaf(ti);
-  }
-  g_systemSub[6] = newGroup("TOAST", toastSub, 4);
-  g_systemSub[7] = newGroup("DIALOG", g_dlgSub, 4);
-  // 动作行演示：按 OK 直接调 appBeep（不换层、不弹固定文案，由应用自己决定反馈）。
-  g_systemSub[8] = tact::action("BEEP", appBeep);
-
-  // 定点小数行演示（只在正常固件：自检树的 SYSTEM 是冻结的 6 项）：
-  //   GAMMA   1.8   —— dec=1，域 0.8..2.5，每次 ±0.1
-  //   OFFSET -0.35  —— dec=2 且带负号，域 -0.50..0.50，每次 ±0.05
-  // 与整数行是同一个 kind：样式、面板、步进、夹取完全一样，只有显示多一个小数点。
-  g_gamma = tact::fnum("GAMMA", 18, 8, 25, 1, 1);
-  g_offset = tact::fnum("OFFSET", -35, -50, 50, 5, 2);
-  g_gamma->user = "gamma";   // 存档用的稳定 key（n 是屏上文案，改文案不能弄坏 key）
-  g_offset->user = "offset";
-  addLeaf(g_gamma);
-  addLeaf(g_offset);
-  g_systemSub[9] = g_gamma;
-  g_systemSub[10] = g_offset;
-  g_root[3] = newGroup("SYSTEM", g_systemSub, 11);
-#endif
+  // 自检固件的 SYSTEM 是冻结的 6 项（加一行就改像素，冻结段的哈希就不能用了）；
+  // 正式固件在末尾追加 TOAST/DIALOG/BEEP/GAMMA/OFFSET。开关在 demo_probe.h。
+  if (!demo_probe::kFrozenTree)
+    buildSystemExtras();
+  g_root[3] = newGroup("SYSTEM", g_systemSub, demo_probe::kFrozenTree ? 6 : 11);
   g_root[4] = chart;
   g_root[5] = newGroup("TIME", g_timeSub, 2);
   // 版本信息同样改成子页面：进入后分行显示，点击单行弹提示。
@@ -234,27 +233,14 @@ static void buildModel()
   g_theme->user = "theme";
   g_vibrate->user = "vibrate";
 
-#if TACT_SELFTEST
-  // 移到所有可见项之后建：池下标不挪，冻结段的像素与探针因此完全不受影响。
-  // g_actFn 自带函数、g_actNull 没有（走 TactApp.onAct 兜底）；
-  // g_rng 是自定义取值域的数值行（0..999 步进 10）。
-  g_actFn = tact::action("PING", appBeep);
-  g_actNull = tact::action("PONG", 0);
-  g_rng = tact::num("RNG", 500, 0, 999, 10);
-  // 定点小数行：与整数行同一个 kind，只是显示多一个小数点。这里 246 表示 24.6，
-  // 域 20.0..30.0、每次 ±1.0。同样只建不上屏，池下标不挪。
-  g_fnum = tact::fnum("FIX", 246, 200, 300, 10, 1);
-#endif
+  // 自检用的 PING/PONG/RNG/FIX：建出来但不入树（挂了会改池下标与像素）。
+  demo_probe::buildExtraItems(appBeep);
 }
 
 // 冷启动数据复位：填充采样缓冲、初始化主页大数字、复位采样计数。
 static void appInit()
 {
-#if TACT_SELFTEST
-  g_changes = 0; // 冷启动：回调计数与引擎的 g_changeCalls 一起归零
-  g_restores = 0;
-  g_groups = g_groupChanges = 0;
-#endif
+  demo_probe::resetCounters(); // 冷启动：回调计数与引擎的 g_changeCalls 一起归零
   for (int i = 0; i < 57; i++)
     samples[i] = sample(i + 4);
   setHomeTemp(0); // 初始化主页大数字槽位
@@ -309,7 +295,7 @@ static void appDlgResult(const Item *it, int choice)
 // 回调提示文案：所有控件同一张脸——名字取 user（没挂就退回 n），值取 tact::value()。
 // 单选子项再带上“组内第几项/共几项”，一眼能和屏上的圆环位置对上。
 // 字库只有 A-Z 0-9 和 . : > / ?，所以 key 转大写、分隔符只用 ':'（'=' 没有字形）。
-static const char *changeText(const Item *it)
+const char *changeText(const Item *it)
 {
   static char buf[24];
   const bool radio = it->kind == tact::K_RADIO;
@@ -342,25 +328,22 @@ static const char *changeText(const Item *it)
 //   · 数值/选项/时间：连续调参会连弹十几条，什么也不弹（屏上本来就看得到）。
 static void appChanged(const Item *it)
 {
-#if TACT_SELFTEST
-  g_changes++;
-#endif
+  demo_probe::noteChanged(); // 自检计数（正式固件 = 空操作）
   // 真机上这一段就够——所有控件同一张脸，不用按 kind 分支：
   //   if (!it) { markAllDirty(); return; }     // 整批复位：改动要写回存储
   //   saveSetting(it->user, tact::value(it));  // user 是构造时挂的稳定 key
   if (!it || it->kind != tact::K_SWITCH)
     return;
-  // 自检固件不弹：toast 会盖住后面若干帧，冻结哈希就不再是纯绘制结果了。
+  // 自检固件不弹（toast 会盖住后面若干帧，冻结哈希就不再是纯绘制结果）；
   // 文案本身由 FAULT 段前的 MSG 单独校验（只格式化、不产生像素）。
-#if !TACT_SELFTEST
-  tact_notify(changeText(it), it->on ? TACT_TOAST_CHECK : TACT_TOAST_NONE);
-#endif
+  if (!demo_probe::kSuppressToasts)
+    tact_notify(changeText(it), it->on ? TACT_TOAST_CHECK : TACT_TOAST_NONE);
 }
 
 // 展开组文案：单选组报“组名 选中项名字”（这就是用户要的结果），复选组报
 // “组名 已勾/总数”。组名取 user（没挂就退回显示名），同 changeText 转大写——
 // 字库只有 A-Z 0-9 和 . : > / ?，小写和 '=' 都会静默丢字形。
-static const char *groupText(const Item *g)
+const char *groupText(const Item *g)
 {
   static char buf[24];
   const char *src = (const char *)g->user;
@@ -393,16 +376,12 @@ static const char *groupText(const Item *g)
 // 这里只入队、不修改任何模型 —— 此刻收起动画刚结束，位图上还是上一帧。
 static void appGroupClosed(const Item *g, bool changed)
 {
-#if TACT_SELFTEST
-  g_groups++;
-  if (changed)
-    g_groupChanges++;
-#endif
-#if !TACT_SELFTEST
+  demo_probe::noteGroupClosed(changed);
+  if (demo_probe::kSuppressToasts) // 自检：toast 会盖住收起动画，只记次数
+    return;
   if (!g || !changed) // 先判空再判 changed：groupText 会解引用 g
     return;
   tact_notify(groupText(g), TACT_TOAST_CHECK);
-#endif
 }
 
 // 动作行（K_ACT）：按 OK 时被引擎调用，在输入相位同步发生——和 changed 一样，
@@ -410,25 +389,19 @@ static void appGroupClosed(const Item *g, bool changed)
 // demo 用它在 SYSTEM 末尾挂了个 BEEP 行：按一下弹一条 "BEEP"。
 static void appBeep(Item *it)
 {
-#if TACT_SELFTEST
-  if (it)
-    g_acts++; // 自检不弹：toast 会盖住后续帧，像素就不再是纯绘制结果
-  (void)it;
-#else
+  demo_probe::noteAct(it); // 自检只记次数（空项不计）
+  if (demo_probe::kSuppressToasts)
+    return;
   tact_notify(it ? it->n : "ACT", TACT_TOAST_CHECK);
-#endif
 }
 // 集中兜底：项自己没带 act 函数时才走到这里。真实项目在这里按 user 分派
 // （打日志、上报、执行命令），比给每一行都挂一个函数更省事。
 static void appAct(const Item *it)
 {
-#if TACT_SELFTEST
-  if (it)
-    g_acts++;
-  (void)it;
-#else
+  demo_probe::noteAct(it);
+  if (demo_probe::kSuppressToasts)
+    return;
   tact_notify(it ? it->n : "ACT", TACT_TOAST_NONE);
-#endif
 }
 
 // 冷启动批量恢复的收尾（tact::restoreDone → 引擎的 restored 钩子）。
@@ -437,9 +410,7 @@ static void appAct(const Item *it)
 // 从前两者共用 changed(nullptr)，应用根本分不开，只能二选一。
 static void appRestored()
 {
-#if TACT_SELFTEST
-  g_restores++;
-#endif
+  demo_probe::noteRestored();
 }
 
 // ---------------------------------------------------------------------------
@@ -603,12 +574,9 @@ static void drawChart()
 // 展板统一极简版式：细标题行 + 1px 分隔线 + 大号数字 + 底部图形，留白克制。
 // 自检默认 1 屏保持冻结前缀；正常固件默认 4 屏。
 // ---------------------------------------------------------------------------
-#if TACT_SELFTEST
-static int demoWidgets = 1;
-#else
-static int demoWidgets = 4;
-#endif
-static int appWidgetCount() { return demoWidgets; }
+// 小组件屏数由 demo_probe 管：正式固件恒 4 屏（内联常量，不占内存），
+// 自检固件默认 1 屏保持冻结前缀、脚本可临时改（见 demo_probe.h）。
+static int appWidgetCount() { return demo_probe::widgetPages(); }
 
 // 数据只来自 demo 自身状态，不读墙上时钟；锚点与绘制共用同一组坐标。
 static int miniBar(int i, int cen, int span, int lo, int hi)
@@ -921,50 +889,5 @@ constexpr TactApp makeApp()
   return a;
 }
 const TactApp TACT_APP = makeApp();
-
-#if TACT_SELFTEST
-// 仅自检固件：提交回调的累计次数（runRadioScript 交叉验证引擎计数器）。
-int tact_demo_changes() { return g_changes; }
-// 仅自检固件：restored() 的次数（SET 段验证批量恢复只报一次、且不回写）。
-int tact_demo_restores() { return g_restores; }
-// 仅自检固件：groupClosed() 的调用次数与其中 changed=true 的次数。
-int tact_demo_groups() { return g_groups; }
-int tact_demo_group_changes() { return g_groupChanges; }
-// 仅自检固件：组关闭文案（GROUP 段校验，只格式化不上屏）。
-const char *tact_demo_group_text(const Item *g) { return groupText(g); }
-// 仅自检固件：复选组的同一份文案（单选报“组名 选中项”，复选报“组名 勾/总”）。
-const char *tact_demo_alerts_text() { return groupText(g_alerts); }
-// 仅自检固件：动作行（ACT 段验证分派与兜底两条路径）。
-Item *tact_demo_act(int which) { return which ? g_actNull : g_actFn; }
-int tact_demo_acts() { return g_acts; }
-// 仅自检固件：自定义取值域的数值行（ACT 段验证 setNum 按域夹取）。
-Item *tact_demo_rng() { return g_rng; }
-Item *tact_demo_fnum() { return g_fnum; }
-// 仅自检固件：复选组（ACT 段验证 bits/setBits）。
-Item *tact_demo_alerts() { return g_alerts; }
-// 仅自检固件：把几个设置项交给脚本，验证写入门面（tact::setIndex/setOn/setNum）。
-Item *tact_demo_theme() { return g_theme; }
-Item *tact_demo_invert() { return g_invert; }
-Item *tact_demo_bright() { return g_bright; }
-// 仅自检固件：回调提示文案（FAULT 段校验 toast 内容，只格式化、不上屏）。
-const char *tact_demo_change_text(const Item *it) { return changeText(it); }
-// 仅自检固件：临时切换小组件屏数（runWidgetScript 用），正常固件不编译。
-void tact_demo_widgets(int n) { demoWidgets = n; }
-// 仅自检固件：弹一条指定图标的 toast（runToastIconScript 用）。
-void tact_demo_toast(int icon) { say("ICON TEST", icon); }
-// 仅自检固件：直接打开指定变体的对话框（runDialogScript 用）。不依赖菜单导航：
-// 压入一个临时层级，让 cur() 指向对应变体项，并把卡片起始点设回屏幕中心。
-void tact_demo_dialog(int kind)
-{
-  if (!pushLevel(g_dlgSub, 4))
-    return;
-  lvl().sel = clampi(kind, 0, 3);
-  dlgFrom = makeR(63, 31, 2, 2);
-  dlgItem = cur();
-  dlgTick.x = dlgTick.v = 0.f;
-  choice = 0;
-  screen = SC_DIALOG;
-}
-#endif
 
 } // namespace tacti

@@ -804,7 +804,7 @@ for (;;) {
 
 | 脚本 | 输出 | 覆盖 |
 | --- | --- | --- |
-| 冻结脚本 `runSelftest()` | `SEG` / `ALL` / `TAIL` / `LEVELS` | 主流程回归门（**已冻结，不要改**） |
+| 冻结脚本 `runSelftest()`（`src/selftest.cpp`） | `SEG` / `ALL` / `TAIL` / `LEVELS` | 主流程回归门（**已冻结，不要改**） |
 | 特征脚本 `runFeatureScript()` | `FSEG` / `FALL` / `NEST` / `SWITCH` | 嵌套列表、层间滑动、选中行开关 |
 | 小组件脚本 `runWidgetScript()` | `WSEG` / `WALL` / `WIDGET` | 多屏翻页（临时切 4 屏） |
 | toast 图标脚本 `runToastIconScript()` | `TSEG` / `TALL` / `TOAST` | 四种图标 + 外部通知路径 |

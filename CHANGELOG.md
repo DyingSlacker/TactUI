@@ -7,6 +7,46 @@
 基线判定规则：纯重构要求 `ALL` + 全部 `SEG` + `TAIL` 逐项一致；功能/视觉改动
 必须写明哪几段变了以及原因。基线值不接受"只更新 ALL"。
 
+## 2026-12-14 拆分 src/：脚本、探针、入口、内容各归各位
+
+`src/main.cpp` 1040 行里 1003 行是自检脚本，`demo_app.cpp` 里散着 12 处 `#if TACT_SELFTEST`。
+纯搬家，**零像素变化**（两套验收都逐字节一致，见文末），只有体积的细微差。
+
+- **`src/selftest.cpp`（新，998 行）**：整套脚本化按键序列（12 个脚本 + `runSelftest`）、
+  事件表/段表、FNV-1a 哈希与 `SEG/F####/ALL/TAIL` 输出，原样搬入，整篇被
+  `#if TACT_SELFTEST` 包住 —— 正式固件编出来是空 TU。入口改名 `tact_selftest_run()`
+  （跑完仍进 `for(;;)` 不返回）。
+- **`src/selftest.h`（新，53 行）**：入口 + 探针声明（引擎侧 `tact_selftest_*`、内容侧
+  `tact_demo_*`）。这些声明原来塞在 `main.cpp` 的 `#if` 里，夹在 `#include` 之间。
+- **`src/main.cpp` 1040 → 35 行**：只剩 `setup()`/`loop()`。自检固件里
+  `setup()` 调 `tact_selftest_run()`，正式固件里起平台层 —— 两条路径用 `#if/#else`
+  分开，不留“跑完会掉进 UI 初始化”的死代码。
+- **`src/demo_probe.cpp`（新，130 行）+ `demo_probe.h`（新，71 行）**：`demo_app` 里的
+  自检脚手架整体搬出 ——
+  - 回调计数器（changed/restored/groupClosed/act），`demo_app` 里改成
+    `demo_probe::noteChanged()` 这样一行，正式固件是内联空函数（连调用都不生成）；
+  - 只建不上屏的测试项（`PING`/`PONG`/`RNG`/`FIX`），由 `demo_probe::buildExtraItems()`
+    装配，动作回调作为参数传进去，不用把 `appBeep` 也放开；
+  - `tact_demo_*` 导出面（44 行）整段搬过去。
+- **`demo_app.cpp` 969 → 893 行，`#if TACT_SELFTEST` 从 12 处降到 0 处**：菜单变体、
+  小组件屏数、toast 抑制都改成 `demo_probe` 的编译期常量/小函数
+  （`kFrozenTree` / `kSuppressToasts` / `widgetPages()`）。冻结树的差异仍然是内容差异，
+  没有藏起来：`buildSystemExtras()` 是“正式固件才追加的那一段”的函数，由
+  `if (!demo_probe::kFrozenTree)` 决定调不调。
+- **代价（都是可解释的）**：
+  - RAM 49100 → **49108 B（+8）**。4 B 是 `g_alerts` 从“没被引用的 static、被编译器
+    优化掉”变成对外可见（它只服务 ACT 段的 `bits/setBits` 与组文案校验）；另 4 B 是
+    `.bss` 对齐补的。`demoWidgets` 反过来省了：屏数收进探针，正式固件里
+    `widgetPages()` 是内联常量 4，不再占存储。
+  - Flash 379594 → **379682 B（+88）**：`buildSystemExtras()` 从内联在 `buildModel`
+    里变成一个单独函数（一次调用 + 序言）；自检固件 391880 → 391978 B。
+- **验收（这是“纯搬家”的证据）**：
+  - 自检固件重烧重采，基线 **554 行逐字节一致**（12 个脚本、计数器、冻结树、
+    测试项、toast 抑制全部原样）；
+  - PC 端 release 路径：800 帧逐帧 FNV 与改前**完全一致**，`vis`/`show` 的
+    14 张关键帧逐字节一致；
+  - 正式固件烧板，COM4 `loop=68..70 fps flush=26..30 fps fail=0 drop=0`。
+
 ## 2026-12-14 仓库整理：版本号对齐、补 README 截图、清掉四份过期采集
 
 准备公开前的一次整理，**不动任何源码语义**：像素基线（`tools/selftest_capture_latest.txt`）
