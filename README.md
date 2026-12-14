@@ -227,7 +227,10 @@ python tools/capture_selftest.py -p COM4             # 采集后与基线比对
 
 ## 致谢
 
-本项目部分参考了以下仓库的视觉设计/代码，感谢各位开发者的无私奉献：
+交互与视觉设计参考了 puxel、lilt（均为 MIT）；SSD1306 脏页刷屏方案参考了 LUMEN
+（AGPL-3.0）——仅借鉴硬件分页刷屏思路，核心控件与动画引擎为独立实现。
+感谢各位开发者的无私奉献。
+
 - puxel：https://github.com/lumpenspace/puxel
-- LUMEN：https://github.com/Xulijun180/LUMEN
 - lilt：https://github.com/chhongzh/lilt
+- LUMEN：https://github.com/Xulijun180/LUMEN

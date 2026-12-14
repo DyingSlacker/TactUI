@@ -7,6 +7,16 @@
 基线判定规则：纯重构要求 `ALL` + 全部 `SEG` + `TAIL` 逐项一致；功能/视觉改动
 必须写明哪几段变了以及原因。基线值不接受"只更新 ALL"。
 
+## 2026-12-14 采用 MIT 协议发布
+
+- 新增 `LICENSE`：直接取自 licenses/license-templates 官方 MIT 模板，仅替换
+  `{{ year }}`/`{{ organization }}` 为 `2026 DyingSlacker`，正文一字未改。
+- 比对 LUMEN（AGPL-3.0）源码确认无衍生关系：唯一点名参考的 SSD1306 脏页刷屏
+  命令序列属数据手册标准协议；核心弹簧与 LUMEN 的带零点二阶系统完全不同；
+  交互设计稿来源是本地 spec/demo，非 LUMEN。README 致谢段据此改为准确表述。
+- 纯文档改动，零像素变化。
+
+
 ## 2026-12-14 清掉正式固件里最后一个自检残留 g_changeCalls
 
 拆分之后正式固件已经不编译自检脚本/探针（`selftest.cpp`、`demo_probe.cpp`
