@@ -7,6 +7,27 @@
 基线判定规则：纯重构要求 `ALL` + 全部 `SEG` + `TAIL` 逐项一致；功能/视觉改动
 必须写明哪几段变了以及原因。基线值不接受"只更新 ALL"。
 
+## 2026-12-14 仓库整理：版本号对齐、补 README 截图、清掉四份过期采集
+
+准备公开前的一次整理，**不动任何源码语义**：像素基线（`tools/selftest_capture_latest.txt`）
+未变，两个固件体积不变。
+
+- **版本号对齐**：`lib/TactUI/library.json` 与 `lib/TactUI_Arduino/library.json` 还是
+  `1.0.0`，而 `TACT_UI_VERSION` 在 2026-12-13 已升到 `1.1.0`。一并改成 `1.1.0`，并补上
+  `authors` / `repository`（PlatformIO 注册表与 GitHub 都读这两个字段）。
+- **删掉四份过期采集**：`tools/selftest_baseline.txt`（33 行，库拆分前的单文件引擎）、
+  `selftest_capture.txt`（35 行）、`_B.txt`、`_C.txt`（各 478 行）都是开发阶段的中途快照，
+  内容早被 `selftest_capture_latest.txt`（554 行）取代；留着只会让人不知道该跟哪份比。
+  README 的工具表同步收成两行。
+- **README**：补 6 张渲染帧（`docs/screenshots/`，由 PC 端验证器输出，与实机逐字节一致）、
+  目录结构树、`## 快速开始`（clone → `pio run` → 烧板 → 自检三步）、`## 边界与限制`
+  （128×64 固定、41 字符字库、5 个数值槽位、静态池上限与故障位、无抗锯齿、
+  实机只验过 ESP32-C3+SSD1306）。构建段补上 `-e selftest` 的用法。
+- **USAGE**：开头加一行章节导航；`## 选项回调…` 补成 `## 5.1`，与其余编号对齐。
+
+验收：`pio run -e esp32c3` SUCCESS，RAM 49100 B / Flash 379594 B 与上一提交相同；
+自检固件重烧重采，基线 554 行逐字节一致。
+
 ## 2026-12-14 数值面板：放大居中那一段不再“顿”（小数点两段排版统一）
 
 - **症状**：`24.6` 这类带小数点的行，按 OK 打开面板时数字从行右侧放大滑到中央，

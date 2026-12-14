@@ -2,6 +2,19 @@
 
 一个适用于 128×64 单色 OLED 的弹簧动效 UI 引擎：硬件无关内核 + ESP32-C3/SSD1306 平台层，内置确定性 FNV-1a 像素基线自检、便于Agent验证画面一致性。
 
+动画全部是二阶弹簧按真实 `dt` 的积分，不是时间轴；内核不读时钟、不碰外设、不用堆，同一份按键脚本必然产出逐字节相同的帧 —— 所以**画面改动能用哈希验收**，人和 agent 都能自动回归。
+
+<p align="center">
+  <img src="docs/screenshots/home.png" width="31%">
+  <img src="docs/screenshots/icons.png" width="31%">
+  <img src="docs/screenshots/list.png" width="31%"><br>
+  <img src="docs/screenshots/panel.png" width="31%">
+  <img src="docs/screenshots/radio.png" width="31%">
+  <img src="docs/screenshots/widget.png" width="31%">
+</p>
+
+<p align="center"><sub>主页 / 图标页 / 列表 / 数值面板 / 单选展开 / 纯显示小组件。这些帧由 PC 端验证器渲染，与实机输出逐字节一致。</sub></p>
+
 **⚠AI Slop警告**
 
 工程分三层：
@@ -12,9 +25,73 @@
 | 平台层 | `lib/TactUI_Arduino` | ESP32-C3 适配：按键消抖、SSD1306 异步刷屏、`tact::` 便捷 API |
 | 应用内容 | `src/demo_app.cpp` | 菜单树、图标画笔、主页/曲线页、采样数据、对话框/加载框内容 |
 
+```
+.
+├─ lib/TactUI/              内核：不 include 任何 Arduino 头
+│  ├─ src/tact_ui.h         对外 API（tact_ui_init/update/draw/present、tact:: 构造器）
+│  ├─ src/tact_app.h        内容接缝 TactApp（函数指针表）
+│  ├─ src/tact_model.h      菜单模型 Item + 构造器（sw/check/num/fnum/opts/group/acc/radio…）
+│  ├─ src/tact_config.h     容量常量 CAP_*（编译期 static_assert 卡住）
+│  └─ src/tact_*.cpp        弹簧 / 画布 / 卡片 / 导航 / 面板 / 转场 / 状态
+├─ lib/TactUI_Arduino/      平台层：SSD1306（Wire 1MHz）+ 按键 + 异步刷屏 worker
+├─ src/demo_app.cpp         应用内容：菜单树、图标、主页、展板、对话框
+├─ src/main.cpp             入口 + TACT_SELFTEST 脚本化自检
+├─ tools/capture_selftest.py  串口抓取自检输出
+├─ tools/selftest_capture_latest.txt  当前像素基线
+├─ docs/screenshots/        README 用的渲染帧
+├─ USAGE.md                 使用手册：快速开始 / 菜单模型 / 接缝 / 通知 / 移植
+├─ CHANGELOG.md             每条改动的“哪几段像素变了、为什么”
+└─ platformio.ini           两个 env：esp32c3（正式）/ selftest（确定性自检）
+```
+
+当前接口版本 `TACT_UI_VERSION = "1.1.0"`（两个库目录的 `library.json` 与之同步）。
+
 内核只操作内部帧缓冲（每像素 1 字节），按外部传入的 `dt` 积分动画；不读墙上时钟、不碰外设、不用堆。应用通过 `const TactApp TACT_APP` 函数表向引擎提供内容——换项目只替换 `demo_app.cpp`，引擎不动。
 
 - **用法 / 集成**：见 [USAGE.md](USAGE.md)（快速开始、硬件配置、自定义输入、菜单模型、内容接缝、多屏小组件、通知、移植契约）。
+
+## 快速开始
+
+```bash
+git clone https://github.com/DyingSlacker/TactUI.git
+cd TactUI
+pio run -e esp32c3                                      # 编译
+pio run -e esp32c3 -t upload --upload-port COM4         # 烧板（端口按自己的改）
+```
+
+没有 `pio` 命令行就用 VS Code 的 PlatformIO 插件（Build / Upload）。`platformio.ini` 里的 `board_build.flash_mode = dio` 是硬要求：这块板的 Flash 不支持 QIO，默认值会在启动时卡在 `partition 0 invalid magic number`。
+
+改内容只碰 `src/demo_app.cpp`：
+
+```cpp
+// src/demo_app.cpp —— 菜单树、图标、页面内容都在这里；引擎与平台层不动
+static void buildModel()
+{
+  static Item *list[3];                                  // 必须是 static：树要活到运行期
+  list[0] = tact::num("BRIGHTNESS", 80, 0, 100, 5);      // 步进/进度条/夹取都按这份域走
+  list[1] = tact::fnum("GAMMA", 18, 8, 25, 1, 1);        // 屏上 1.8，value() 返回 18
+  list[2] = tact::sw("LOG", false);
+  g_root[0] = tact::group("DISPLAY", list, 3);           // 根表是图标格；其余格也要填
+  // ...
+}
+
+constexpr TactApp makeApp()
+{
+  TactApp a{};
+  a.buildModel = buildModel;   // 具名赋值：两个同类型钩子按位置写反了编译器不会响
+  // 其余钩子可留空（引擎逐处判空并走缺省，见 USAGE §5）
+  return a;
+}
+const TactApp TACT_APP = makeApp();
+```
+
+跑一遍像素自检（需要 `pip install pyserial`）：
+
+```bash
+pio run -e selftest -t upload --upload-port COM4
+python tools/capture_selftest.py -p COM4
+git diff --stat tools/selftest_capture_latest.txt    # 空 = 与基线逐字节一致
+```
 
 ## 设计哲学
 
@@ -115,28 +192,36 @@ GPIO8/9 是 strapping 引脚：上电/复位瞬间不要按住按键，否则进
 
 ## 构建 / 烧录
 
-使用 PlatformIO 环境：
+使用 PlatformIO：
 
 ```powershell
-& platformio run
-& platformio run -t upload --upload-port COM4 -e esp32c3
+pio run -e esp32c3                                   # 正式固件
+pio run -e esp32c3 -t upload --upload-port COM4
+
+pio run -e selftest                                  # 确定性自检固件（TACT_SELFTEST=1）
+pio run -e selftest -t upload --upload-port COM4
+python tools/capture_selftest.py -p COM4             # 采集后与基线比对
 ```
+
+`selftest` 与 `esp32c3` 的差别只有 `-DTACT_SELFTEST=1`：菜单树冻结成 6 项、跑脚本化按键序列、每段输出 FNV-1a 哈希。正式固件里这些代码整段被 `#if` 掉。
 
 ## 工具
 
-tools目录下有配套自检程序，便于Agent自动检测UI与动画变化。
-
 | 文件 | 作用 |
 | --- | --- |
-| `capture_selftest.py` | 串口抓取自检输出：拉低 EN 复位、最多等 120 s，收到 `ACT:`（最后一段）后停止，默认写入脚本同目录的 `selftest_capture_latest.txt`；`-p/--port` 指定串口（缺省取 `TACT_PORT`，再缺省 `COM4`），`-o/--out` 指定输出路径 |
-| `selftest_baseline.txt` | 库拆分前的冻结基线（原始单文件引擎），零差异比对的起点 |
-| `selftest_capture.txt` | 内核/平台层拆分完成后的抓取；与 baseline 的 33 个哈希逐字节一致 |
-| `selftest_capture_B.txt` | 内容反转（菜单/图标/页面迁入 `src/demo_app.cpp`、经 `TactApp` 读取）后的抓取；除恢复 `K_TIME` 默认时间 7:30 外与上一阶段一致 |
-| `selftest_capture_C.txt` | 便捷 API 收口（`tact::setInput`、`tact::` 构造器等）后的抓取；与 `_B` 逐字节相同 |
-| `selftest_capture_latest.txt` | 当前基线：主脚本 + 九个功能脚本（NEST/SWITCH/WIDGET/TOAST/DIALOG/ACC/RADIO/SET+FAULT/TOASTW/GROUP/ACT）的全部 `SEG/ALL/TAIL` 与证据行，回归时直接与此文件比对 |
+| `tools/capture_selftest.py` | 串口抓取自检输出：复位后最多等 120 s，收到 `ACT:`（最后一段）即停。`-p/--port` 指定串口（缺省取 `TACT_PORT`，再缺省 `COM4`），`-o/--out` 指定输出（缺省写脚本同目录的 `selftest_capture_latest.txt`） |
+| `tools/selftest_capture_latest.txt` | 当前基线：主脚本 + 九个功能脚本（NEST/SWITCH/WIDGET/TOAST/DIALOG/ACC/RADIO/SET+FAULT/TOASTW/GROUP/ACT）的全部 `SEG/ALL/TAIL` 与证据行。回归时直接与此文件比对 |
 
-抓取流程：以 `-DTACT_SELFTEST=1` 编译烧录后运行
-`python tools/capture_selftest.py -p COM4`，再逐段对照 `selftest_capture_latest.txt`。
+规则写在 [CHANGELOG.md](CHANGELOG.md) 开头：纯重构要求 `ALL` + 全部 `SEG` + `TAIL` 逐项一致；功能/视觉改动必须记录“哪几段变了、为什么”并更新基线。基线值不接受“只更新 ALL”。
+
+## 边界与限制
+
+- **屏幕固定 128×64 单色**：绘制原语、裁剪、页面布局都按这个尺寸写死；换分辨率要改 `tact_canvas.cpp` 的边界与各页面布局。
+- **字库只有 5×7 点阵的 41 个字符**（`font5x7.h`：`A-Z 0-9 - . : > / ?`）。缺字不会崩：`text()` 仍按一个字符位推进，只是不画像素（屏上是一个空格）；要中文得换字库，并按“全角占 2 格”改 `text()` 的推进。
+- **数值面板最多 5 个槽位**（`CAP_NUM_SLOTS`）：`fnum` 的显示串必须放得进（`dec=2` 时上限 `99.99`），放不进会在构造期退回整数模式并置故障位。
+- **静态池有上限**：`CAP_ITEMS=56` / `CAP_LEAVES=44` / `CAP_SPRINGS=112` / `CAP_OPTS=12`。池满不崩，但会置 `tact::modelFault()` 的对应位（例如 `MF_SPRINGS=2048`），**看到故障位就去加容量，别去查按键**。
+- **无抗锯齿**：1bpp，灰阶靠 Bayer 抖动（`density`）；形状边缘只能靠多倍字号和取整策略处理。
+- **实机只在 ESP32-C3 + SSD1306 上验证过**；内核本身与平台无关，其他 MCU 需重写 `lib/TactUI_Arduino` 那一层。
 
 ## 致谢
 
@@ -144,5 +229,3 @@ tools目录下有配套自检程序，便于Agent自动检测UI与动画变化�
 - puxel：https://github.com/lumpenspace/puxel
 - LUMEN：https://github.com/Xulijun180/LUMEN
 - lilt：https://github.com/chhongzh/lilt
-
-
