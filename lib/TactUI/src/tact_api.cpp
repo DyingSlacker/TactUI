@@ -69,7 +69,9 @@ void tact_ui_init()
   for (int d = 1; d < LEVEL_MAX; d++)
     g_levels[d].cam.reset(0.f);
 
+#if TACT_SELFTEST
   g_changeCalls = 0;
+#endif
   g_modelFault = MF_NONE; // 每次冷启动重新统计本轮模型构建的问题
   // 模型池的计数器由引擎清零。这是 tact_ui_init “重复调用等价于冷启动”的一部分：
   // 以前只有 demo 的 buildModel 顺手清，第三方漏了那一行，第二次 init 就会接着

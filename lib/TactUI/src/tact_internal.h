@@ -598,7 +598,9 @@ void commit(Item *it);
 // 两者都是“全部设置都变了”，但 resetAll 要应用把出厂值写回存储，而这里刚把
 // 存储里的值装进来、绝不能回写。合成一个信号时应用只能二选一。
 void notifyRestored();
+#if TACT_SELFTEST
 extern int g_changeCalls;
+#endif
 const char *msg2(const char *a, const char *b);
 const char *intStr(int v);
 // 数值面板/列表行的字符串：dec = 0 时与 intStr 逐字节相同（共用同一个 scratch 槽，

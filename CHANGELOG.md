@@ -7,6 +7,22 @@
 基线判定规则：纯重构要求 `ALL` + 全部 `SEG` + `TAIL` 逐项一致；功能/视觉改动
 必须写明哪几段变了以及原因。基线值不接受"只更新 ALL"。
 
+## 2026-12-14 清掉正式固件里最后一个自检残留 g_changeCalls
+
+拆分之后正式固件已经不编译自检脚本/探针（`selftest.cpp`、`demo_probe.cpp`
+都是空 TU，nm 里搜不到 `tact_selftest_*`/`tact_demo_*`/`g_dbg*`）。但符号表还漏着
+一个 `g_changeCalls`：定义、冷启动清零、`extern` 声明都是无条件的，只有 `commit()`
+的自增和 `tact_selftest_radio()` 的读取在 `#if TACT_SELFTEST` 里 —— 正式固件里它是
+一个永远为 0、没人读的 4 字节 bss，外加每次 init 一次无用写。
+
+- `tact_state.cpp` 定义、`tact_api.cpp` 清零、`tact_internal.h` 声明三处包进
+  `#if TACT_SELFTEST`；所有引用点本就在开关内（含 `demo_probe.h` 的注释），自检
+  固件行为完全不变。**零像素变化**。
+- Flash 379682 → **379674 B（-8）**；RAM `g_changeCalls` 的 4 B 移出 `.bss`
+  （剩余差异来自段对齐）。自检固件 Flash 391978 不变。
+- 验收：自检固件重烧重采，**554 行逐字节一致**（`ALL:64D158BB` 等各段哈希不变）；
+  正式固件 nm 无任何自检/计数符号残留，心跳 `loop=68/70 fps fail=0 drop=0`。
+
 ## 2026-12-14 拆分 src/：脚本、探针、入口、内容各归各位
 
 `src/main.cpp` 1040 行里 1003 行是自检脚本，`demo_app.cpp` 里散着 12 处 `#if TACT_SELFTEST`。

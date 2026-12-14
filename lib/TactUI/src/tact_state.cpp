@@ -57,8 +57,10 @@ Spring numSlide; // 数值面板的水平滑移（见 tact_internal.h）
 
 Spring *g_springs[CAP_SPRINGS];
 int g_nsprings = 0;
+#if TACT_SELFTEST
 // 提交回调的累计次数（冷启动清零）：自检用它证明“一次变化只回调一次”。
 int g_changeCalls = 0;
+#endif
 uint16_t g_modelFault = 0;
 
 uint8_t fb[128 * 64];
