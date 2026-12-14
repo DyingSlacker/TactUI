@@ -2,7 +2,7 @@
 
 //
 // TactUI Arduino 移植层（ESP32-C3 / SSD1306 128x64）。
-// 阶段 C：引脚 / I2C / 按键经 tact::Config 参数化注册，输入可经 tact::setInput
+// 引脚 / I2C / 按键经 tact::Config 参数化注册，输入可经 tact::setInput
 // 自定义（编码器、矩阵键盘等）。所有默认值与历史硬编码完全一致，因此
 // tact_port_begin()/tact_port_tick() 以及冻结自检的像素结果保持不变。
 //

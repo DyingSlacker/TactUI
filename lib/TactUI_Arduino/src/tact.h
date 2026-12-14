@@ -11,7 +11,7 @@
 //   void setup() { Serial.begin(115200); tact::begin(); tact_ui_init(); }
 //   void loop()  { tact::tick(); }
 //
-// 自定义引脚 / 编码器输入见 README“阶段 C 便捷 API”。
+// 自定义引脚 / 编码器输入见 USAGE.md §3“自定义输入”与 §2“硬件配置”。
 //
 
 #include "tact_ui.h"

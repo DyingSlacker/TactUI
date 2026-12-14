@@ -2,7 +2,12 @@
 
 /**
  * @file tact_ui.h
- * @brief TactUI —— oled-ui-demo.html 的硬件无关 UI 内核公共接口。
+ * @brief TactUI 内核的 C 级接口：初始化、按键注入、update/draw/present、外部通知。
+ *
+ * 应用侧一般不直接调这些函数：平台层（`lib/TactUI_Arduino` 的 `tact::begin/tick`）
+ * 已经把按键、dt、刷屏串起来了。搭菜单树用 `tact_model.h` 的构造器
+ * （`tact::num/fnum/opts/group/…`），提供页面内容用 `tact_app.h` 的 `TactApp` 函数表；
+ * Arduino 工程直接 `#include "tact.h"` 就拿到这三样。
  *
  * 本内核只依赖内部帧缓冲（每像素 1 字节）与固定 dt 驱动，不直接访问任何硬件外设：
  * 平台层负责按键采样、时钟、显示后端。所有动画均按传入的 dt 积分，
@@ -19,7 +24,7 @@
 #define TACT_UI_VERSION "1.1.0"           /**< 接口版本（semver：1.1 = 只加能力，无破坏性改名） */
 /** @} */
 
-/** @brief 按键编码，顺序与 HTML 中 keyDown(key) 的字符串对应。 */
+/** @brief 按键编码。顺序固定：平台层的按键映射表依赖它。 */
 enum TactKey
 {
   TACT_UP = 0,    /**< 上 */
