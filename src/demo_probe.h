@@ -61,7 +61,7 @@ namespace tacti {
 // ---- 内容侧探针：demo_app.cpp 提供给自检脚本的句柄与文案函数 ----
 // 正式固件里没人从外部引用它们（等于文件内可见）；只有自检固件在这里声明出来，
 // 让 demo_probe.cpp 能读计数器、换屏数、取文案。代价是这几个指针在正式固件里
-// 不再被当成“未引用的 static”优化掉，RAM +8 B（见 CHANGELOG）。
+// 不再被当成“未引用的 static”优化掉，RAM +8 B。
 extern tact::Item *g_theme;      // 单选组（THEME → DARK/LIGHT/AUTO）
 extern tact::Item *g_invert;     // INVERT 开关
 extern tact::Item *g_bright;     // BRIGHTNESS 数值行

@@ -10,7 +10,7 @@
 | `lib/TactUI_Arduino` | ESP32-C3 平台层：`tact::begin/tick/setInput`、SSD1306 异步刷屏、按键消抖 | Arduino + espressif32 |
 
 换项目 = 换一份应用内容文件（见 §5），引擎不动。设计哲学、工程结构与自检基线见
-[README.md](README.md)，像素基线变更历史见 [CHANGELOG.md](CHANGELOG.md)。
+[README.md](README.md)，版本变更摘要见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 目录
 
@@ -815,5 +815,5 @@ for (;;) {
 | 展开组脚本 `runAccScript()` | `ASEG` / `AALL` / `ACC` | SOUND → ALERTS：展开、逐行长出、复选切换、BACK 收起；`A_COLLAPSE` 段锁住收起动画，`closeFrames` 要求子项行高有中间过程（一帧闪没会判 FAIL）；`A_NOTITLE` 段在展开态按 UP，`parentHits` 必须为 0（光标回不到标题行）；`lag` 必须为 0（子项已长出一成而相机还没动 = 两段式）；`spread` 必须为 0（五根行高逐帧全等，把逐行错开加回来就会涨到几十上百） |
 
 当前基线与比对规则见 [README.md](README.md)“像素等价比对自检”，每次基线变更的
-明细见 [CHANGELOG.md](CHANGELOG.md)。加新功能时另写一段独立脚本验收，不要改冻结
+逐次变更见 git log。加新功能时另写一段独立脚本验收，不要改冻结
 脚本。
