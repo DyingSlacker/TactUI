@@ -249,12 +249,17 @@ static void updateSceneTargets(float dt, bool plain)
   // （将来若调低阻尼，回弹的最高点也会被这一刀剪掉）。
   if (nestFlying)
   {
-    bool settled = screen == SC_LIST;
-    for (int r = 0; r < 4 && settled; r++)
-      if (fabsf(nestRows[r].x - 1.f) >= .002f || fabsf(nestRows[r].v) >= .02f)
-        settled = false;
-    if (settled)
-      nestFlying = false;
+    if (screen != SC_LIST)
+      nestFlying = false; // 半路离开列表页：别把滑行状态带进下一次进层
+    else
+    {
+      bool settled = true;
+      for (int r = 0; r < 4 && settled; r++)
+        if (fabsf(nestRows[r].x - 1.f) >= .002f || fabsf(nestRows[r].v) >= .02f)
+          settled = false;
+      if (settled)
+        nestFlying = false;
+    }
   }
   // 屏间滑动：落位（或已离开小组件屏，如半路 BACK 回主页）就撤掉同时画的旧屏。
   // 门限与 nestRows 同款：位移要等弹簧真正静止才停，回弹尾段不被提前剪掉。
@@ -352,25 +357,25 @@ static void updateFeedback(bool plain)
   // 收起落定：BACK 只是把 g_accOpen 清零，整组还要缩 .2s 左右才回到父行。等五根
   // 行高弹簧真的停下，才有资格回答“这一趟改没改”并汇报——在按键那一帧报，
   // toast 会盖住收起动画、立刻变模态把 BACK 的余韵吞掉。
-  // 判据同时看 x 与 v：弹簧过零附近 x 已经很小但 v 还在，那一帧画面仍在动。
-  if (g_accLeaving && !g)
-  {
-    bool settled = true;
+  // 判据同时看 x 与 |v|：弹簧过零附近 x 已经很小但 v 还在（收起时 v 为负）。
+  const bool accRowsSettled = [&]() {
     for (int k = 0; k < CAP_ACC_KIDS; k++)
-      if (accRows[k].x > .02f || accRows[k].v > .02f)
-      {
-        settled = false;
-        break;
-      }
-    if (settled)
-    {
-      Item *gone = g_accLeaving;
-      g_accLeaving = 0; // 先清再回调：回调里再展开别的组也不会被这一次覆盖
-      if (TACT_APP.groupClosed)
-        TACT_APP.groupClosed(gone, g_accDirty != 0);
-      g_accDirty = 0;
-    }
+      if (fabsf(accRows[k].x) > .02f || fabsf(accRows[k].v) > .02f)
+        return false;
+    return true;
+  }();
+  if (g_accLeaving && !g && accRowsSettled)
+  {
+    Item *gone = g_accLeaving;
+    g_accLeaving = 0; // 先清再回调：回调里再展开别的组也不会被这一次覆盖
+    if (TACT_APP.groupClosed)
+      TACT_APP.groupClosed(gone, g_accDirty != 0);
+    g_accDirty = 0;
   }
+  // closeGroup(false)（睡眠/换层）不汇报，但行高缩完仍要释放视觉活动组，
+  // 否则同一列表里别的 K_ACC 会继续共用/借用这批弹簧的残量。
+  if (!g && !g_accLeaving && g_accAnim && accRowsSettled)
+    g_accAnim = 0;
   // 子窗滚动：光标越出 3 行窗口就跟着走，与参考稿的 ks 弹簧同步。
   if (g && it && it->kidOf)
   {

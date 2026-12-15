@@ -99,7 +99,10 @@ Item *newFnum(const char *n, int v, int min, int max, int step, int dec)
   // 校验由 fnum 自己做，**不复用 newNum 的 999 上限**：那是“整数三位”的约定，
   // 而放大后的整数域本来就可以到 9999（dec=1 时显示 999.9，正好 5 位）。
   // 判据只有一条：显示字符串放得进面板槽位。
-  const bool bad = dec < 0 || dec > 2 || min >= max || step < 1 || step > max - min ||
+  // vmin/vmax/vstep 存在 int16_t 字段里：dec=0 时 40000 仍是 5 字符，能通过
+  // 槽位检查却会在写入时回绕成负数，所以同时挡 int16 范围。
+  const bool bad = dec < 0 || dec > 2 || min >= max || min < -32768 || max > 32767 ||
+                   step < 1 || step > 32767 || step > max - min ||
                    numChars(min, dec) > CAP_NUM_SLOTS ||
                    numChars(max, dec) > CAP_NUM_SLOTS;
   if (bad)
@@ -508,8 +511,8 @@ void resetAll()
 // ---------------------------------------------------------------------------
 // 写入门面：程序改值必须和用户按键走同一条模型变更路径，否则会出现
 // “程序设的值不动画、不回调，用户点的值才动”的两套行为。
-// notify = false 只改模型不回调，供冷启动批量恢复；末尾由 restoreDone()
-// 统一走一次 commit(0)（与 resetAll 的“整批变化”是同一个语义）。
+// notify = false 只改模型不回调，供冷启动批量恢复；收尾由 restoreDone()
+// 发 restored()，与 resetAll 的 commit(0)（“整批复位，请写回存储”）刻意区分。
 // ---------------------------------------------------------------------------
 bool setOn(Item *it, bool on, bool notify)
 {
@@ -573,7 +576,7 @@ bool setIndex(Item *g, int i, bool notify)
 {
   if (!g || g->kind != K_ACC || !accRadio(g) || i < 0 || i >= g->subCount)
     return false;
-  if (!g->sub[i] || g->sub[i]->on) // 空子项：不猜、不改
+  if (!g->sub[i] || g->sub[i]->kind != K_RADIO || g->sub[i]->on) // 空/非单选项：不猜、不改
     return false;
   selectRadio(g->sub[i]);
   if (notify)
@@ -766,6 +769,7 @@ float nestDx(int row, int mode)
 void openGroup(Item *g)
 {
   g_accOpen = g;
+  g_accAnim = g; // 共享行高弹簧只属于当前这组（或刚收起、还没缩完的那组）
   g_accLeaving = 0; // 上一个组还没落定就被换掉：它的汇报作废，别在下一次收起时错发
   g_accDirty = 0;   // 这一趟从头记：“组内有没有发生过提交”
 }
@@ -777,6 +781,8 @@ void closeGroup(bool report)
   if (!g_accOpen)
   {
     g_accLeaving = 0;
+    if (!report)
+      g_accDirty = 0;
     return;
   }
   // 光标落回父行：否则焦点留在已经缩没的子项上，列表滚到看不见的位置。
@@ -786,8 +792,12 @@ void closeGroup(bool report)
       lvl().sel = i;
       break;
     }
-  g_accLeaving = report ? g_accOpen : 0;
+  Item *closed = g_accOpen;
+  g_accLeaving = report ? closed : 0;
+  g_accAnim = closed; // 收起动画期间仍归这组，缩完由 updateFeedback 清掉
   g_accOpen = 0;
+  if (!report)
+    g_accDirty = 0;
   // 收起只清“逻辑展开态”：子项行高由 accRows 的弹簧自己缩回 0，绘制端按行高
   // 判断可见性，所以整组是缩回去的、不是一帧闪没。子窗滚动目标同帧归零。
   accScroll.t = 0.f;
@@ -1041,6 +1051,9 @@ static void leaveList()
 {
   subRect = focusRect();
   snapFocus = true;
+  // 离开列表页时作废还没落定的组收起汇报：否则 toast 会在图标页冒出来。
+  g_accLeaving = 0;
+  g_accDirty = 0;
 }
 
 } // namespace tacti

@@ -320,24 +320,18 @@ const char *changeText(const Item *it)
 // 下发外设、上报状态；要提示用户请用 tact_notify()（入队），不要在这里 say()：
 // 回调发生在输入阶段，直接弹浮窗等于重入。
 //
-// 提示策略分两类，别看都是“值变了”：
-//   · 单项开关（K_SWITCH）：按一下就是一个完整动作，当场弹 toast 最直接；
-//   · 组内选择（K_CHECK / K_RADIO）：结果本质是“这个组最终是什么”，逐项弹等于
-//     把中间状态当结果，还会打断连续调参（toast 是模态的，1.2s 内按键全被吞）。
-//     所以这两类不在这里弹，交给 appGroupClosed()——退出组时汇总报一次。
-//   · 数值/选项/时间：连续调参会连弹十几条，什么也不弹（屏上本来就看得到）。
+// 提示策略：
+//   · 单项开关（K_SWITCH）的 "NAME ON/OFF" toast 由引擎按键路径直接发，这里只做
+//     落盘/上报等副作用，**不要**再 tact_notify 一次，否则会连弹两条；
+//   · 组内选择（K_CHECK / K_RADIO）：引擎静默切换，结果交给 appGroupClosed() 汇总；
+//   · 数值/选项/时间：连续调参不弹，屏上本来就看得到。
 static void appChanged(const Item *it)
 {
   demo_probe::noteChanged(); // 自检计数（正式固件 = 空操作）
-  // 真机上这一段就够——所有控件同一张脸，不用按 kind 分支：
+  // 真机上在这里做副作用，例如：
   //   if (!it) { markAllDirty(); return; }     // 整批复位：改动要写回存储
   //   saveSetting(it->user, tact::value(it));  // user 是构造时挂的稳定 key
-  if (!it || it->kind != tact::K_SWITCH)
-    return;
-  // 自检固件不弹（toast 会盖住后面若干帧，冻结哈希就不再是纯绘制结果）；
-  // 文案本身由 FAULT 段前的 MSG 单独校验（只格式化、不产生像素）。
-  if (!demo_probe::kSuppressToasts)
-    tact_notify(changeText(it), it->on ? TACT_TOAST_CHECK : TACT_TOAST_NONE);
+  (void)it;
 }
 
 // 展开组文案：单选组报“组名 选中项名字”（这就是用户要的结果），复选组报

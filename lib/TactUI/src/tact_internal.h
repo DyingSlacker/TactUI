@@ -14,6 +14,7 @@
 #include "tact_model.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -221,6 +222,9 @@ extern bool camGlide;
 // 当前展开的组（0 = 没有）。它就是“整组开合”的唯一开关：相机目标、子项高度
 // 目标、光标可达范围都只看它，所以展开与页面下滑同帧开始，收起与页面回滚同理。
 extern Item *g_accOpen;
+// 当前拥有共享 accRows 高度弹簧的组：展开中或正在收起。其它 K_ACC 的 kidOf 与它不相等，
+// 即使行高弹簧仍有余量也不会被误画/误算行高。
+extern Item *g_accAnim;
 // 已收起、等行高弹簧落定后再汇报的组（0 = 没有）。BACK 只把 g_accOpen 清零，
 // 汇报要等整组真的缩回父行之后——收起动画期间弹提示会盖住动画，而且立刻变模态
 // 把 BACK 的余韵也吞掉。见 closeGroup() 与 updateFeedback 的收尾段。
@@ -379,7 +383,12 @@ inline bool curIs(Kind k)
 }
 // 图标亮/灭：缺省 true（不是开关的行没有“灭”态）。空指针返回 false —— 空槽与
 // 没填的根表位置都可能是 0，应用侧的 iconOn(n) 往往直接丢 g_root[n] 进来。
-inline bool iconOn(const Item *it) { return it ? (it->kind == K_SWITCH ? it->on : true) : false; }
+inline bool iconOn(const Item *it)
+{
+  if (!it)
+    return false;
+  return (it->kind == K_SWITCH || it->kind == K_CHECK || it->kind == K_RADIO) ? it->on : true;
+}
 
 // ---------------------------------------------------------------------------
 // 展开组几何：行高不再恒定 16px——子项按自己的高度弹簧从 0 长到 16px。
@@ -390,7 +399,14 @@ inline bool iconOn(const Item *it) { return it ? (it->kind == K_SWITCH ? it->on 
 // 行高照旧 16、光标可以经过，但绘制端跳过、按 OK 无反应。不这么做的代价是
 // drawListLevel 第一行就空解引用——ESP32 上直接重启，日志里只有 backtrace。
 inline bool rowShown(const Item *m, const Item *open) { return !m || !m->kidOf || m->kidOf == open; }
-inline float rowH(const Item *m) { return (m && m->kidOf) ? 16.f * accRows[m->kidIdx].x : 16.f; }
+inline float rowH(const Item *m)
+{
+  if (!m || !m->kidOf)
+    return 16.f;
+  if (m->kidOf != g_accAnim)
+    return 0.f;
+  return 16.f * max(0.f, accRows[m->kidIdx].x);
+}
 // 第 upto 行的顶部 y（未减滚动 cam）。
 inline float rowY(const Level &L, int upto)
 {
@@ -460,7 +476,7 @@ inline int accSel(const Item *g)
 // 否则 g_accOpen 一清零，屏上就是“整组子项连箭头一起闪没”。
 inline float accProg(const Item *g)
 {
-  if (!g) // 空组/空指针：没有子项可数。调用点都先判过，这里是第二道
+  if (!g || g != g_accAnim) // 只有当前展开/收起组拥有 accRows
     return 0.f;
   float p = 0.f;
   for (int i = 0; i < g->subCount && i < CAP_ACC_KIDS; i++)

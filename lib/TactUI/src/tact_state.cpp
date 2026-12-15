@@ -46,6 +46,7 @@ Spring accScroll(0, .30f, .76f);
 // 相机滑行标志（见 tact_internal.h）：布局跳变期间临时换成近临界阻尼。
 bool camGlide = false;
 Item *g_accOpen = 0;
+Item *g_accAnim = 0;
 // 待汇报的收起组 + 本次进组以来的“脏”标记（见 tact_internal.h）。两个都是标量，
 // 没有指针悬挂问题：g_accLeaving 指向的 Item 在静态池里，换层不会让它失效。
 Item *g_accLeaving = 0;

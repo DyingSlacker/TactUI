@@ -378,6 +378,12 @@ static void confirm()
       runAct(it);
       return;
     }
+    if (it->kind == K_OFF)
+    {
+      // 关机行在列表里与图标页同义：K_OFF 是通用“睡眠”行，不限于根表。
+      sleepNow();
+      return;
+    }
     if (it->kind == K_INFO)
     {
       say(it->info ? it->info : it->n, it->icon);

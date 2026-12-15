@@ -22,7 +22,8 @@ void addSpring(Spring *s)
 void integrateSprings(float dt, bool plain)
 {
   // 读值钩子缺省：50 = 库的默认手感（与 demo 的 MOTION 出厂值一致）
-  const float scale = 1.5f - (TACT_APP.motion ? TACT_APP.motion() : 50) / 100.f; // MOTION，默认 50
+  const int motion = clampi(TACT_APP.motion ? TACT_APP.motion() : 50, 0, 100);
+  const float scale = 1.5f - motion / 100.f; // MOTION，默认 50；非法返回值夹取避免 NaN
   const float bounce = plain ? 0.f : BOUNCE;      // CALM 时关闭回弹
   const float h = dt / 8.f;
   for (int n = 0; n < g_nsprings; n++)

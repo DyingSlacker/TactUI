@@ -28,10 +28,12 @@ def main():
     s.dtr = False           # DTR 接 SCL/GPIO9，必须保持 False
     s.rts = True            # RTS 拉低 EN 复位
     time.sleep(0.15)
-    s.rts = False           # 释放复位，进入正常启动
+    # 在释放复位之前清旧输入：释放后再 flush 可能把板子刚输出的头几行吃掉。
     s.reset_input_buffer()
+    s.rts = False           # 释放复位，进入正常启动
 
     lines = []
+    saw_end = False
     deadline = time.time() + 120
     while time.time() < deadline:
         raw = s.readline()
@@ -40,6 +42,7 @@ def main():
         text = raw.decode("utf-8", "replace").rstrip("\r\n")
         lines.append(text)
         if text.startswith("FNUM:"):  # 最后一段（定点小数行）收尾
+            saw_end = True
             break
     s.close()
 
@@ -47,6 +50,9 @@ def main():
     with io.open(args.out, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     print("captured %d lines -> %s" % (len(lines), args.out))
+    if not saw_end:
+        print("ERROR: timeout waiting for FNUM (self-test did not finish)", file=sys.stderr)
+        return 1
     for l in lines:
         if l.startswith(("ALL:", "TAIL:", "FALL:", "WALL:", "TALL:", "DALL:", "AALL:", "RALL:",
                          "LEVELS:", "NEST:", "SWITCH:", "WIDGET:", "TOAST:", "DIALOG:", "ACC:",

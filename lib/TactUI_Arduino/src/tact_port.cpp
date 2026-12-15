@@ -193,8 +193,12 @@ static void handle_i2c_fail(uint8_t failed, const uint8_t *buf)
     return;
   }
   taskENTER_CRITICAL(&s_state_mux);
-  s_resend_pages |= failed;
-  memcpy(s_resend_fb, buf, sizeof(s_resend_fb));
+  // 主循环若刚因背压/整帧重发写过更新的全帧快照，别用 worker 手里的旧快照覆盖它。
+  if (!s_force_full)
+  {
+    s_resend_pages |= failed;
+    memcpy(s_resend_fb, buf, sizeof(s_resend_fb));
+  }
   taskEXIT_CRITICAL(&s_state_mux);
 }
 
@@ -279,13 +283,23 @@ static void frameLockWait()
 {
   if (!s_lock_period_us)
     return;
-  const TickType_t now_tick = xTaskGetTickCount();
-  const TickType_t target_tick = (TickType_t)(s_lock_next_us / 1000UL);
-  if ((int32_t)(target_tick - now_tick) > 0)
-    vTaskDelay(target_tick - now_tick);
+  // 统一用 micros() 比较（有符号差天然处理 32 位回绕），不依赖 FreeRTOS tick 频率，
+  // 也不会在 micros 约 71.6 分钟回绕后与 tick 计数错基。
+  const uint32_t now = micros();
+  const int32_t wait_us = (int32_t)(s_lock_next_us - now);
+  if (wait_us > 0)
+  {
+    uint32_t wait_ms = ((uint32_t)wait_us + 999UL) / 1000UL;
+    TickType_t ticks = pdMS_TO_TICKS(wait_ms);
+    if (ticks == 0 && wait_ms > 0)
+      ticks = 1;
+    if (ticks > 0)
+      vTaskDelay(ticks);
+  }
   s_lock_next_us += s_lock_period_us;
-  if ((int32_t)(micros() - s_lock_next_us) > (int32_t)s_lock_period_us)
-    s_lock_next_us = micros() + s_lock_period_us;
+  const uint32_t after = micros();
+  if ((int32_t)(after - s_lock_next_us) > (int32_t)s_lock_period_us)
+    s_lock_next_us = after + s_lock_period_us;
 }
 
 // ---- 按键：30ms 消抖，连发由 tact_ui 按真实 dt 处理 -----------------------
@@ -397,7 +411,11 @@ static void port_begin(const tact::Config &cfg)
   s_flush_q = xQueueCreate(FLUSH_BUFS, sizeof(uint8_t));
   s_free_sem = xSemaphoreCreateCounting(FLUSH_BUFS, FLUSH_BUFS);
   memset(s_flush, 0, sizeof(s_flush));
-  const BaseType_t taskOk = xTaskCreate(flush_task, "oled_flush", 4096, NULL, 2, &s_flush_task);
+  s_flush_task = NULL;
+  BaseType_t taskOk = pdFAIL;
+  // 队列/信号量没建好时绝不能先起 worker：否则它会对 NULL 队列调用 xQueueReceive。
+  if (s_flush_q && s_free_sem)
+    taskOk = xTaskCreate(flush_task, "oled_flush", 4096, NULL, 2, &s_flush_task);
   if (s_flush_q && s_free_sem && taskOk == pdPASS)
   {
     s_async_ready = true;
@@ -406,9 +424,9 @@ static void port_begin(const tact::Config &cfg)
   {
     // 堆不足导致创建失败：清理已分配对象，降级到同步刷屏（而不是后续 configASSERT 崩溃）。
     Serial.println("[TactUI] async flush init failed, fallback to sync");
+    if (s_flush_task) { vTaskDelete(s_flush_task); s_flush_task = NULL; }
     if (s_flush_q) { vQueueDelete(s_flush_q); s_flush_q = NULL; }
     if (s_free_sem) { vSemaphoreDelete(s_free_sem); s_free_sem = NULL; }
-    s_flush_task = NULL;
     s_async_ready = false;
   }
 #endif
@@ -460,10 +478,10 @@ void tact_port_tick()
   tact_present(s_packed, &contrast);
   if (contrast != s_last_contrast)
   {
-    s_last_contrast = contrast;
 #if TACT_ASYNC_FLUSH
     if (s_async_ready)
     {
+      s_last_contrast = contrast; // worker 内部失败会放回重试
       taskENTER_CRITICAL(&s_state_mux);
       s_pending_contrast = (int16_t)contrast;
       taskEXIT_CRITICAL(&s_state_mux);
@@ -471,8 +489,10 @@ void tact_port_tick()
     else
 #endif
     {
-      oled_cmd(0x81);
-      oled_cmd((uint8_t)contrast);
+      if (oled_cmd(0x81) == 0 && oled_cmd((uint8_t)contrast) == 0)
+        s_last_contrast = contrast;
+      else
+        i2c_bus_recover(); // 同步降级路径：不更新缓存，下一帧恢复总线后再试
     }
   }
 

@@ -123,8 +123,9 @@ Item *num(const char *n, int v, int min = 0, int max = 100, int step = 5);
 //
 // v / min / max / step 都是**放大 10^dec 倍**的整数（上面的 246 表示 24.6，
 // step 10 表示每次 ±1.0）。dec ∈ 0..2；dec = 0 时与 num() 完全等价。
-// 域超出面板槽位（放大后总字符数 > CAP_NUM_SLOTS）或 dec 非法 → 退回整数显示
-// 并置 MF_NUMRANGE，不会建出“最高位被裁掉”的项。
+// 域超出面板槽位（放大后总字符数 > CAP_NUM_SLOTS）、dec 非法或值域/步进超出
+// int16（-32768..32767）→ 退回整数显示并置 MF_NUMRANGE，不会建出“最高位被裁掉”
+// 或 int16 回绕的项。
 Item *fnum(const char *n, int v, int min, int max, int step, int dec);
 Item *sw(const char *n, bool on);
 Item *opts(const char *n, const char *const *options, int cnt);
@@ -194,7 +195,7 @@ inline Item *radioGroup(const char *n, Item *(&sub)[N], const char *(&labels)[M]
   return radioGroup(n, sub, labels, N, defIdx);
 }
 template <int N, int M, int K>
-inline Item *radioGroup(const char *n, Item *(&sub)[N], const char *(&labels)[M], int (&vals)[K],
+inline Item *radioGroup(const char *n, Item *(&sub)[N], const char *(&labels)[M], const int (&vals)[K],
                         int defIdx)
 {
   static_assert(N == M && N == K, "radioGroup：子项/文字/语义值三个数组长度必须一致");

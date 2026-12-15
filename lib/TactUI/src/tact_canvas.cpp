@@ -127,7 +127,8 @@ static const TactGlyph *glyph(char c)
 
 float width(const char *s, float k)
 {
-  return (float)((s ? (int)strlen(s) : 0) * 6 - 1) * k;
+  const int n = s ? (int)strlen(s) : 0;
+  return n > 0 ? (float)(n * 6 - 1) * k : 0.f;
 }
 
 // k 允许是小数（面板展开时字从 1 倍放大到 2/3 倍），必须逐列取整，不能先取整 k。
@@ -162,6 +163,8 @@ void text(const char *s, float x, float y, float k, int mode, float density)
         }
         accX += step;
       }
+    else
+      accX += 5 * step; // 缺字/空格不落墨，但仍占一个字符格（共 6*k）
     accX += step; // 每字符前进 6*k（上面 5 列已加 5*k）
   }
 }

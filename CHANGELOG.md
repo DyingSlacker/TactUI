@@ -6,6 +6,40 @@ git 历史（`git log`）与 `.workbuddy/memory/YYYY-MM-DD.md`。
 基线判定规则：纯重构要求 `ALL` + 全部 `SEG` + `TAIL` 逐项一致；功能/视觉改动
 须同步更新 `tools/selftest_capture_latest.txt` 并说明原因。基线值不接受“只更新 ALL”。
 
+## 未发布（1.1.0 之后的修复批次）
+
+### Bug 修复
+
+- **字库/空格推进**：`text()` 对缺字（含空格）原来只推进 1·k，导致 `KEY TONE`、`25.1 C`
+  等所有带空格文案挤在一起且与 `width()` 不一致。现改为按完整字符格 6·k 推进；
+  `width("")/width(nullptr)` 由返回 `-k` 修正为 `0`。
+- **`fnum()` 取值域回绕**：`newFnum()` 现在同时校验 `min/max/step` 落在 `Item` 的
+  `int16_t` 范围内，`dec=0` 的 5 位整数（如 40000）不再写入后回绕成负数。
+- **正常固件清单开关双 toast**：demo 的 `appChanged()` 不再对 `K_SWITCH` 二次
+  `tact_notify()`，避免“`WIRELESS ON` → `WIRELESS:1`”连弹两条；引擎按键路径保留状态 toast。
+- **多个展开组共用 `accRows` 串扰**：新增 `g_accAnim`（当前展开/收起动画组），
+  `rowH()/accProg()/子项绘制` 只认该组的子项；同层第二个 `K_ACC` 不再被误画/误算行高。
+- **独立 `K_RADIO` 不显示 / `K_OFF` 列表无响应**：列表右侧补画 `K_RADIO` 圆环，图标页
+  状态显示支持 `K_CHECK/K_RADIO`，`SC_LIST` 的 `K_OFF` 行恢复为 `sleepNow()`。
+- **收起落定判断**：`accRowsSettled` 使用 `fabsf(x)/fabsf(v)`，不会在负速度途中提前
+  触发 `groupClosed()`；`closeGroup(false)` 清 `g_accDirty`，离开列表页取消待汇报。
+- **状态残留**：`nestFlying` 在离开列表页时复位；`tact_ui_init()` 重置 `slots/hslots`
+  字符与 `g_accAnim`；`motion()/brightness()` 返回值夹到 `0..100`。
+- **Arduino 平台层**：`frameLockWait()` 改用 `micros()` 回绕安全差值，不再依赖 1kHz
+  FreeRTOS tick、不会在 71.6 分钟回绕后失效/挂死；异步刷屏初始化失败路径不再向 NULL
+  队列起 worker 或泄漏任务；重发快照不再覆盖主循环更新的全帧快照；同步对比度失败会恢复总线重试。
+- **工具/移植**：`capture_selftest.py` 改为复位释放前清输入，超时缺 `FNUM` 返回非 0；
+  核心补 `<stdlib.h>`（`abs`）；`radioGroup` 语义值数组重载接受 `const int[]`。
+
+### 自检基线
+
+- 字库空格推进属于视觉修复，改变了冻结脚本与各功能脚本中的带空格文案像素；
+  `tools/selftest_capture_latest.txt` 已在 ESP32-C3（COM4）实机重跑刷新，脚本本身未改。
+- 实机自检全部逻辑段通过（`ACC/SET/FAULT/GROUP/ACT/FNUM` 等均 OK，无 FAIL）；
+  新基线：`ALL:34747C1B`、`TAIL:68B42F59`、`FALL:3B0360B0`、`WALL:F250EA8C`、
+  `TALL:A86B9C6F`、`DALL:7BBEEF2C`、`AALL:16A41E48`、`RALL:E734AE73`。
+- `FNUM` 段新增 `badOk` 断言（仍复用原输出行格式），验证 `fnum` int16 域保护。
+
 ## 1.1.0（相对 1.0.0）
 
 库版本 `1.0.0 → 1.1.0`（`lib/TactUI`、`lib/TactUI_Arduino` 同步）。这一版把内核

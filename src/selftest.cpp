@@ -788,8 +788,12 @@ static void runFnumScript()
 
   if (fx)
     tact::setNum(fx, 246); // 复原（不上屏，只是让状态回到初值）
-  const int df = tact::modelFault() - f0; // 本段不该新增故障位
-  const bool ok = fmt && hi && lo && loStr && valOk && df == 0 && fx && fx->dec == 1;
+  const int df = tact::modelFault() - f0; // 正常项在本段不该新增故障位
+  // int16 域保护：dec=0 的 40000 仍是 5 字符，但必须被拒并退回默认域，不能回绕成负数。
+  tact::Item *bad = tact::fnum("BAD", 0, 0, 40000, 5, 0);
+  const bool badOk = bad && (tact::modelFault() & 256) != 0 && bad->dec == 0 &&
+                     bad->vmin == 0 && bad->vmax == 100 && bad->vstep == 5 && bad->v == 0;
+  const bool ok = fmt && hi && lo && loStr && valOk && df == 0 && badOk && fx && fx->dec == 1;
   Serial.printf("FNUM:%s(fmt=%d '%s' hi=%d '%s' lo=%d '%s' val=%d dec=%d dfault=%d)\r\n",
                 ok ? "OK" : "FAIL", fmt, s0, hi, sHi, lo, sLo, valOk, fx ? fx->dec : -1, df);
 }

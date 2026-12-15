@@ -36,11 +36,15 @@ void tact_ui_init()
     const int k = (p == CAP_NUM_SLOTS - 1) ? 0 : (p < 3 ? p : 2);
     slots[p].s = Spring(0, .24f + k * .05f, .52f); // 阻尼更低，数字滚动尾段可见回弹
     slots[p].s.snapMul = 5.f; // 数字绘制乘 25px，残余 0.02 就是半像素的自己挪动
+    slots[p].now = slots[p].old = ' ';
+    slots[p].dir = 1;
   }
   for (int i = 0; i < 4; i++)
   {
     hslots[i].s = Spring(0, .20f + i * .02f, .58f); // 主页大数字：快、轻、微弹，高位慢半拍
     hslots[i].s.snapMul = 5.f;
+    hslots[i].now = hslots[i].old = ' ';
+    hslots[i].dir = 1;
   }
   // 面板整串的水平滑移（位数变化时整串重新居中）。参数照着数字滚动槽选：
   // 数字槽是 .24/.52（约 5 帧到位、过冲 14%），这里稍软一点 —— .32/.58 约 8 帧
@@ -96,6 +100,7 @@ void tact_ui_init()
   // 这一步只读不写，摆对了就是空转，摆错了置 MF_ADJACENT 让调用方查得出来。
   verifyAdjacency();
   g_accOpen = 0;
+  g_accAnim = 0;
   g_accLeaving = 0;
   g_accDirty = 0;
   accScroll.reset(0.f);
@@ -220,9 +225,8 @@ void tact_present(uint8_t *out, int *contrast)
   }
   if (contrast)
   {
-    const float lum =
-        (.45f + .55f * (TACT_APP.brightness ? TACT_APP.brightness() : 100) / 100.f) *
-        (idle > 20.f ? .35f : 1.f);
+    const int bright = clampi(TACT_APP.brightness ? TACT_APP.brightness() : 100, 0, 100);
+    const float lum = (.45f + .55f * bright / 100.f) * (idle > 20.f ? .35f : 1.f);
     *contrast = clampi(JR(255.f * lum), 0, 255);
   }
 }

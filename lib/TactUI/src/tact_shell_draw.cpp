@@ -122,7 +122,7 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
     // 子项的可见性完全由行高决定：展开时从 0 长出，收起时缩回 0 才消失。
     // 不能按 g_accOpen 判断——BACK 会把 g_accOpen 立刻清零，那样整组子项
     // 会在一帧里闪没，收起弹簧根本没机会被看到。
-    const float k = m->kidOf ? accRows[m->kidIdx].x : 1.f;
+    const float k = m->kidOf ? ((m->kidOf == g_accAnim) ? max(0.f, accRows[m->kidIdx].x) : 0.f) : 1.f;
     if (m->kidOf && k < .02f)
       continue;
     if (active && i == L.sel && e > .002f)
@@ -218,7 +218,7 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
     }
     if (rv)
       text(rv, x + 121 - width(rv), y + 4, 1, 1, f);
-    if (m->kind == K_SWITCH || m->kind == K_CHECK)
+    if (m->kind == K_SWITCH || m->kind == K_CHECK || m->kind == K_RADIO)
     {
 #if TACT_SELFTEST
       if (active && i == L.sel)
@@ -226,6 +226,8 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
 #endif
       if (m->kind == K_CHECK)
         drawCheck(m, x + 104, y + 3, f);
+      else if (m->kind == K_RADIO)
+        drawRadio(m, x + 104, y + 3, f);
       else
         drawSwitch(m, x + 104, y + 3, f);
     }
@@ -274,7 +276,7 @@ static void drawIcons()
     // 其余（信息/关机/曲线等）不显示，去掉原来那行冗余状态文字。
     if (selItem->sub || selItem->kind == K_CHART)
       text(">", foot + 125 - width(">"), 52 + rise);
-    else if (selItem->kind == K_SWITCH)
+    else if (selItem->kind == K_SWITCH || selItem->kind == K_CHECK || selItem->kind == K_RADIO)
     {
       const char *v = selItem->on ? "ON" : "OFF";
       text(v, foot + 125 - width(v), 52 + rise);
