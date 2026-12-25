@@ -190,7 +190,7 @@ void tact_ui_init()
   g_pageSub = false;
   g_tqH = g_tqN = 0;
   g_toastW = 0;
-  for (int i = 0; i < 4; i++)
+  for (int i = 0; i < TACT_KEY_COUNT; i++)
     g_keys[i] = KeyState();
 }
 

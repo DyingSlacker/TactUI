@@ -258,7 +258,11 @@ static void confirm()
       screen = SC_CHART;
       chartFromMenu = true;
       zoomPage = 1;
-      g_widget = 0; // 菜单 CHART 图标固定落在第 0 屏（温度曲线）
+      // 菜单 CHART 图标进入哪一屏交给应用决定（缺省第 0 屏）；越界夹回第 0 屏，
+      // 避免把 g_widget 指到不存在的屏上。
+      const int wc = TACT_APP.widgetCount ? TACT_APP.widgetCount() : 1;
+      const int w = TACT_APP.chartWidget ? TACT_APP.chartWidget() : 0;
+      g_widget = (w >= 0 && w < wc) ? w : 0;
     }
     else if (c->kind == K_INFO)
       say(c->info ? c->info : c->n, c->icon);
@@ -506,7 +510,7 @@ using namespace tacti;
 
 void tact_key_down(TactKey k)
 {
-  if ((int)k < 0 || (int)k > 3)
+  if ((int)k < 0 || (int)k >= TACT_KEY_COUNT)
     return;
   KeyState &d = g_keys[k];
   if (d.active)
@@ -573,7 +577,7 @@ void tact_key_down(TactKey k)
 
 void tact_key_up(TactKey k)
 {
-  if ((int)k < 0 || (int)k > 3)
+  if ((int)k < 0 || (int)k >= TACT_KEY_COUNT)
     return;
   KeyState &d = g_keys[k];
   if (!d.active)

@@ -130,7 +130,7 @@ ToastMsg g_tq[TOAST_Q];
 int g_tqH = 0, g_tqN = 0;
 float g_toastW = 0.f;
 
-KeyState g_keys[4];
+KeyState g_keys[TACT_KEY_COUNT];
 
 float g_powPos[257], g_powSize[257];
 

@@ -29,10 +29,11 @@
 /** @brief 按键编码。顺序固定：平台层的按键映射表依赖它。 */
 enum TactKey
 {
-  TACT_UP = 0,    /**< 上 */
-  TACT_DOWN,      /**< 下 */
-  TACT_OK,        /**< 确认 */
-  TACT_BACK       /**< 返回 */
+  TACT_UP = 0,      /**< 上 */
+  TACT_DOWN,        /**< 下 */
+  TACT_OK,          /**< 确认 */
+  TACT_BACK,        /**< 返回 */
+  TACT_KEY_COUNT    /**< 键数哨兵（不是有效按键）：内核键状态表与范围校验按它推导 */
 };
 
 /**

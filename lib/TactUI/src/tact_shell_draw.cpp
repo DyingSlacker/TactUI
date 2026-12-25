@@ -835,9 +835,10 @@ static void pageDraw()
 {
   if (zoomPage == 1)
   {
+    // 缩放页可能来自 K_CHART（chartWidget() 未必是第 0 屏），按 g_widget 画。
     if (TACT_APP.drawWidget) // 内容缺省：空白小组件页，光标卡片照样画
-      TACT_APP.drawWidget(0, 1.f);
-    const R r = TACT_APP.widgetAnchor ? TACT_APP.widgetAnchor(0) : makeR(63, 31, 2, 2);
+      TACT_APP.drawWidget(g_widget, 1.f);
+    const R r = TACT_APP.widgetAnchor ? TACT_APP.widgetAnchor(g_widget) : makeR(63, 31, 2, 2);
     drawFocus(&r);
   }
   else

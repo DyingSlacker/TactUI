@@ -139,7 +139,7 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
 
 其余类型用 `item()`：`K_HOLD` 长按恢复出厂、`K_SYNC` 加载框（结束调 `syncDone`）、
 `K_INFO` 弹通知（文案取 `it->info`，图标取 `it->icon`）、`K_OFF` 睡眠、
-`K_CHART` 缩放进入小组件第 0 屏。
+`K_CHART` 缩放进入小组件 `chartWidget()` 指定的屏（缺省第 0 屏）。
 
 **对话框变体**（`dialog()` 的 `kind` 取 `TactDlgKind`，见 `tact_ui.h`）：
 
@@ -345,7 +345,7 @@ RAM、没有运行时初始化代码）。加字段时同步改 `tact_app.h` 末
 | | `iconOn(n)` | 第 n 个图标的开关态 |
 | 页面 | `drawHome(density)` | 主页内容 |
 | | `drawIcon(n, x, y, t, on)` | 第 n 个图标画笔，`t` 为 0..1 动效进度 |
-| 小组件 | `widgetCount()` / `drawWidget(i, density)` / `widgetAnchor(i)` | 见 §6 |
+| 小组件 | `widgetCount()` / `drawWidget(i, density)` / `widgetAnchor(i)` / `chartWidget()` | 见 §6 |
 | 数据 | `dataTick(dt)` | 每帧推进应用数据 |
 | | `temp()` | 主页大数字字符串（4 个滚动槽位，如 "24.6"） |
 | 浮窗 | `dlgContent(x, y)` / `loadContent(x, y)` | 对话框（可空：非空接管内容）/ SYNC 加载框内容（x,y 为内容原点） |
@@ -367,6 +367,7 @@ RAM、没有运行时初始化代码）。加字段时同步改 `tact_app.h` 末
 | `invert` / `calm` / `autoSleep` / `iconOn` | `false`（不反相 / 保留回弹 / 不擅自熄屏 / 图标画“灭”态） |
 | `drawHome` / `drawIcon` / `drawWidget` / `loadContent` | 该内容留黑；卡片框、转场、光标、进度条照常 |
 | `widgetCount` / `widgetAnchor` | 只有 1 屏（翻不过去）/ 屏幕中心 |
+| `chartWidget` | 0（`K_CHART` 落第 0 屏） |
 | `temp` | 空串（主页温度槽位全是空格） |
 | `dlgContent` | 用引擎的通用对话框布局（`Item` 的 `dlgKind`/按钮标签） |
 
@@ -705,7 +706,8 @@ R    myAnchor(int i)        { return i == 0 ? makeR(117, lastY() - 2.f, 5, 5)
 ```
 
 - **导航**：主页 DOWN 进最近访问的一屏；屏间 DOWN/UP 逐屏翻，边界夹住 + 边缘轻推；
-  第一屏 UP/OK/BACK 回主页。菜单 `K_CHART` 的缩放转场固定落第 0 屏。
+  第一屏 UP/OK/BACK 回主页。菜单 `K_CHART` 的缩放转场落 `chartWidget()` 指定的屏
+  （缺省第 0 屏；返回值越界也夹回第 0 屏）。
 - **转场**：主页⇄小组件与屏间翻页都是整页上下对滑（同款归一化弹簧手感）；
   滑动期间冻结上下导航，OK/BACK 不冻结。
 - **焦点**：每屏必须给 `widgetAnchor(i)`——全局光标卡片附着其上，翻页时四边弹簧

@@ -376,7 +376,7 @@ extern ToastMsg g_tq[TOAST_Q];
 extern int g_tqH, g_tqN;
 extern float g_toastW; // toast 卡片当前缓动宽度
 
-extern KeyState g_keys[4];
+extern KeyState g_keys[TACT_KEY_COUNT];
 
 // p^0.65 / p^1.35 查表：popup 每帧最多 6 次 powf()，C3 上是纯软件幂运算，
 // 256 段线性插值的视觉差异远小于 1 像素，但省掉每帧的全部 powf 调用。
@@ -664,12 +664,15 @@ void closeGroup(bool report);
 // 引擎侧实例化 MSG2/INTSTR/PAD2/CHARSTR/CLOCKTEXT，应用侧 temp() 实例化 TEMP，
 // 各自编译单元各持一份，互不覆盖（不能只按尺寸复用实例化）。
 enum class ScratchId : uint8_t { MSG2, INTSTR, PAD2, CHARSTR, CLOCKTEXT, TEMP, ACC };
+// 轮转深度：容量与取模掩码同源，必须是 2 的幂。
+constexpr int SCRATCH_SLOTS = 4;
+static_assert((SCRATCH_SLOTS & (SCRATCH_SLOTS - 1)) == 0, "SCRATCH_SLOTS 必须为 2 的幂");
 template <ScratchId Id, int N>
 static char *scratch()
 {
-  static char buf[4][N];
+  static char buf[SCRATCH_SLOTS][N];
   static unsigned k = 0;
-  return buf[k++ & 3];
+  return buf[k++ & (SCRATCH_SLOTS - 1)];
 }
 
 // tact_shell_input.cpp

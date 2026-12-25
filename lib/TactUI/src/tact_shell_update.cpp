@@ -35,7 +35,7 @@ static void updateToastTimers(float dt)
 // 相位 2：按键连发、启动转场、自动睡眠、长按充能。
 static void updateInput(float dt)
 {
-  for (int k = 0; k < 4; k++)
+  for (int k = 0; k < TACT_KEY_COUNT; k++)
   {
     KeyState &d = g_keys[k];
     if (!d.active)

@@ -104,6 +104,10 @@ struct TactApp
   //
   // 注意本表是**追加式**的：新字段一律加在末尾（见文件末尾的字段数断言）。
   void (*onAct)(const tact::Item *it);
+
+  // K_CHART 项按下（缩放转场）后先显示小组件第几屏。缺省（空指针）= 第 0 屏；
+  // 返回值越界（<0 或 >= widgetCount()）同样夹回第 0 屏。
+  int (*chartWidget)();
 };
 
 extern const TactApp TACT_APP;
@@ -134,6 +138,7 @@ extern const TactApp TACT_APP;
 //   iconOn      false（图标画“灭”态）
 //   drawHome / drawIcon / drawWidget   该内容留黑，卡片框/转场/光标照常
 //   widgetCount 1（只有一屏，翻不过去）  widgetAnchor  屏幕中心
+//   chartWidget 0（K_CHART 落第 0 屏）
 //   dataTick / syncDone / dlgResult / changed / restored / groupClosed / onAct
 //               没有回调：事件直接丢掉（不报错、不排队）
 //   temp        ""（主页温度槽位全是空格）
@@ -142,7 +147,7 @@ extern const TactApp TACT_APP;
 //
 // 字段数钉死：加字段就必须同时改断言（漏改会在编译期报出来），而不是让 sizeof
 // 悄悄变大、把按值传递/栈拷贝弄错位。
-static_assert(sizeof(TactApp) == 23 * sizeof(void *),
+static_assert(sizeof(TactApp) == 24 * sizeof(void *),
               "TactApp 字段数变了：同步更新本断言与 USAGE.md 的钩子表");
 
 } // namespace tacti
