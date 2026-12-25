@@ -62,6 +62,15 @@ static_assert(CAP_SPRINGS >= 93, "CAP_SPRINGS 不足：弹簧注册表会越界"
 // 导航层级栈固定深度：不引入堆，也不破坏自检的确定性。
 const int LEVEL_MAX = 4;
 
+// 环形 toast 队列与文本缓冲：容量与位掩码共用 TOAST_Q，文本长度三处共用
+// TOAST_TEXT_MAX（队列项 / say() 独占缓冲 / tact_notify 临时缓冲），改容量不会静默回绕。
+const int TOAST_Q = 4;
+static_assert((TOAST_Q & (TOAST_Q - 1)) == 0, "TOAST_Q 须为 2 的幂");
+const int TOAST_TEXT_MAX = 48;
+// 引擎内部固定长度数组：声明与循环上界共用，避免加元素时漏注册/漏清零。
+const int KNOBS = 3;
+const int HSLOTS = 4;
+
 extern const int SEG[2];
 // 卡片绘制/让位门限（与 popup 的 .03 不是同一个门）。
 extern const float CARD_DRAW_MIN;

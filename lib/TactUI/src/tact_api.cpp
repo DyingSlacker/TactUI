@@ -39,7 +39,7 @@ void tact_ui_init()
     slots[p].now = slots[p].old = ' ';
     slots[p].dir = 1;
   }
-  for (int i = 0; i < 4; i++)
+  for (int i = 0; i < HSLOTS; i++)
   {
     hslots[i].s = Spring(0, .20f + i * .02f, .58f); // 主页大数字：快、轻、微弹，高位慢半拍
     hslots[i].s.snapMul = 5.f;
@@ -61,7 +61,7 @@ void tact_ui_init()
   // 首次上电时这些弹簧本就处于该初值，故此复位对第一段自检脚本是 no-op（ALL/TAIL 不变）。
   card.lo.reset(63.f); card.hi.reset(65.f); card.tp.reset(31.f); card.bt.reset(33.f);
   fill.reset(1.f);
-  segX.reset(18.f);
+  segX.reset((float)SEG[0]);
   Spring *zeroSprings[] = {&page, &expand, &show, &press, &toast, &toastMix, &tick, &dlgTick, &nudge,
                            &bar, &grip, &thumb, &thumbShow, &wheel, &dlg, &zoom,
                            &pageA, &ld, &menu, &chartPos, &widgetPos, &shake, &hop, &timeDigit, &dimS,
@@ -125,10 +125,11 @@ void tact_ui_init()
     addSpring(focusEdges[i]);
   Spring *mainSprings[] = {&fill, &page, &expand, &show, &press, &toast, &toastMix, &tick, &dlgTick, &nudge,
                            &bar, &grip, &thumb, &thumbShow, &wheel, &dlg, &zoom,
-                           &pageA, &ld, &menu, &chartPos, &widgetPos, &shake, &segX, &hop, &timeDigit, &dimS, &accScroll,
-                           &g_levels[0].cam, &g_levels[1].cam, &g_levels[2].cam, &g_levels[3].cam};
+                           &pageA, &ld, &menu, &chartPos, &widgetPos, &shake, &segX, &hop, &timeDigit, &dimS, &accScroll};
   for (int i = 0; i < (int)(sizeof(mainSprings) / sizeof(mainSprings[0])); i++)
     addSpring(mainSprings[i]);
+  for (int i = 0; i < LEVEL_MAX; i++)
+    addSpring(&g_levels[i].cam);
   for (int i = 0; i < CAP_ACC_KIDS; i++)
     addSpring(&accRows[i]);
   for (int r = 0; r < 4; r++)
@@ -137,11 +138,11 @@ void tact_ui_init()
     addSpring(&rowS[r]);
     addSpring(&nestRows[r]);
   }
-  for (int p = 0; p < 3; p++)
-    addSpring(&knobs[p]); // knobs 只有 3 个，别跟着 slots 一起扩
+  for (int p = 0; p < KNOBS; p++)
+    addSpring(&knobs[p]);
   for (int p = 0; p < CAP_NUM_SLOTS; p++)
     addSpring(&slots[p].s);
-  for (int i = 0; i < 4; i++)
+  for (int i = 0; i < HSLOTS; i++)
     addSpring(&hslots[i].s);
   addSpring(&numSlide); // 面板水平滑移
   for (int i = 0; i < g_nswsprings; i++)

@@ -23,7 +23,7 @@ void sleepNow()
   expand.x = expand.v = 0;
   g_lastZoomT = 0;
   Spring *q[] = {&toast, &toastMix, &dlg, &ld, &chartPos, &widgetPos, &zoom};
-  for (int i = 0; i < 7; i++)
+  for (int i = 0; i < (int)(sizeof(q) / sizeof(q[0])); i++)
     q[i]->x = q[i]->v = q[i]->t = 0;
 }
 static void wake()

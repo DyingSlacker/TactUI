@@ -138,7 +138,7 @@ enum Screen
 // 卡片宽度用直接缓动（不用弹簧），不重新起弹。
 struct ToastMsg
 {
-  char text[48];
+  char text[TOAST_TEXT_MAX];
   uint8_t icon;   // TactToastIcon：0=无，1=对勾（旧 check 布尔）
   // 下面三个字段**没有消费方**：toast 一律由光标四边弹簧变形出来（见 pushToast）。
   // 保留它们是为了不动 sayFrom() 的入参签名（demo 在用），不是“以后再接”。
@@ -203,7 +203,7 @@ extern Spring ld, menu;
 extern Spring chartPos, shake;
 // 小组件屏间滑动进度（0=旧屏，1=新屏就位），手感与 chartPos 一致。
 extern Spring widgetPos;
-extern Spring segX, hop, knobs[3];
+extern Spring segX, hop, knobs[KNOBS];
 // TIME 调整时只让卡片内的数字弹一下，外框保持不动（反馈发生在内容而非容器）。
 extern Spring timeDigit;
 // 展开组：每个子项一根高度弹簧（0 = 收在父行里，1 = 整行 16px）。
@@ -242,7 +242,7 @@ extern Spring g_faultA, g_faultB;
 
 extern Slot slots[CAP_NUM_SLOTS];
 // 主页温度大数字（4 倍字）的滚动槽位，与数值面板同款但独立实例。
-extern Slot hslots[4];
+extern Slot hslots[HSLOTS];
 
 // 数值面板的**水平**滑移：位数一变（99->100、-0.05->0.00），整串要重新居中，
 // 右缘 R 会跳半个字符宽。setDigits 在那一刻给这个弹簧一个“与旧布局对齐”的初值，
@@ -335,7 +335,7 @@ extern bool nestFlying;
 extern Screen screen;
 extern float clockT, idle, charge;
 extern bool holding;
-extern char g_toastBuf[48]; // say() 独占缓冲，避免被 msg2() 轮转槽覆盖
+extern char g_toastBuf[TOAST_TEXT_MAX]; // say() 独占缓冲，避免被 msg2() 轮转槽覆盖
 extern bool g_toastMorph;   // toast 是否正在从原光标变形展开
 extern const char *toastText;
 extern float toastLeft, scrollLeft;
@@ -366,7 +366,7 @@ extern float g_lastZoomT; // HTML 里 rowS 初始化判断的是 zoom.t（上一
 extern float g_pageE;
 extern bool g_pageSub;
 
-extern ToastMsg g_tq[4];
+extern ToastMsg g_tq[TOAST_Q];
 extern int g_tqH, g_tqN;
 extern float g_toastW; // toast 卡片当前缓动宽度
 

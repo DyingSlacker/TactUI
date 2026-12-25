@@ -37,6 +37,13 @@ git 历史（`git log`）与 `.workbuddy/memory/YYYY-MM-DD.md`。
   末页不足 `ROOT_COLS`（4）项时整行居中；绘制、焦点锚点、缩放转场、返回动画四处坐标
   统一走 `constexpr iconSlotX()`。默认 `ROOT_COUNT = 8` 时几何与像素完全不变。
 
+- **清理等价硬编码**：新增 `TOAST_Q`（环形队列容量与位掩码同源，配 2 的幂断言）、
+  `TOAST_TEXT_MAX`（三处文本缓冲统一）、`KNOBS`/`HSLOTS`（声明与循环上界同源）；
+  `LEVEL_MAX` 层相机、`knobs`/`hslots`/`sleepNow` 弹簧数组改循环或 `sizeof` 推导，
+  `SEG[0]` 替代裸 18；`TACT_UI_WIDTH/HEIGHT/FB_BYTES` 标明为固定设计边界的说明性
+  常量，避免误以为改宏即可换屏。全部为等值替换，值不变（仅 `tact_api.cpp.o` 的
+  `.text` 因循环替代手写注册 +56 B，data/bss 与其余所有目标文件全等）。
+
 ### 自检基线
 
 - 字库空格推进属于视觉修复，改变了冻结脚本与各功能脚本中的带空格文案像素；

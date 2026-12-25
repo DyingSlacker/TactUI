@@ -10,7 +10,7 @@ namespace tacti {
 float toastWidth(const char *s, int icon)
 {
   const float full = width(s) + 16.f + (icon ? 11.f : 0.f);
-  // 上限压到屏宽：tact_notify 的文本缓冲有 48 字符，全用满能算出 300px 的卡片，
+  // 上限压到屏宽：tact_notify 的文本缓冲有 TOAST_TEXT_MAX 字符，全用满能算出 300px 的卡片，
   // 四边会跑到屏幕外（x 为负、内容原点上移），比截断文字更难解释。
   return min(128.f, errLook ? max(72.f, full) : full);
 }
@@ -26,7 +26,7 @@ void pushToast(const char *s, int icon, bool fromFocus, bool error, const R *fro
 {
   if (g_tqN >= (int)(sizeof(g_tq) / sizeof(g_tq[0])))
     return; // 队列满，丢弃最新一条，不影响正在显示的
-  ToastMsg &m = g_tq[(g_tqH + g_tqN) & 3];
+  ToastMsg &m = g_tq[(g_tqH + g_tqN) & (TOAST_Q - 1)];
   strncpy(m.text, s ? s : "", sizeof(m.text) - 1);
   m.text[sizeof(m.text) - 1] = 0;
   m.icon = (uint8_t)icon;
@@ -49,7 +49,7 @@ void popToast(bool cold)
     return;
   }
   ToastMsg m = g_tq[g_tqH]; // 拷出临界区，避免在锁内做字符串操作
-  g_tqH = (g_tqH + 1) & 3;
+  g_tqH = (g_tqH + 1) & (TOAST_Q - 1);
   g_tqN--;
   tact_crit_exit();
 
@@ -192,7 +192,7 @@ int tact_notify(const char *text, int icon)
     return 0;
   if (icon < TACT_TOAST_NONE || icon > TACT_TOAST_PARTY)
     icon = TACT_TOAST_NONE; // 外部边界：越界编号按无图标处理
-  char tmp[48];
+  char tmp[TOAST_TEXT_MAX];
   strncpy(tmp, text, sizeof(tmp) - 1);
   tmp[sizeof(tmp) - 1] = 0;
   tact_crit_enter();

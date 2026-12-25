@@ -35,7 +35,7 @@ Spring ld(0, .32f, .68f), menu(0, .38f, .76f);
 Spring chartPos(0, .38f, .76f), shake(0, .20f, .25f);
 // 小组件屏间滑动：与 chartPos 同款归一化弹簧（0=旧屏，1=新屏就位）。
 Spring widgetPos(0, .38f, .76f);
-Spring segX(18, .28f, .7f), hop(0, .28f, .45f), knobs[3];
+Spring segX(SEG[0], .28f, .7f), hop(0, .28f, .45f), knobs[KNOBS];
 Spring timeDigit(0, .22f, .42f);
 // 展开组：子项高度弹簧的 response/damping 由 updateFeedback 逐帧写入
 // （展开 .32 + j*.04 / .76，收起 .17 / 1），这里只管初值。
@@ -53,7 +53,7 @@ Item *g_accLeaving = 0;
 uint8_t g_accDirty = 0;
 
 Slot slots[CAP_NUM_SLOTS];
-Slot hslots[4];
+Slot hslots[HSLOTS];
 Spring numSlide; // 数值面板的水平滑移（见 tact_internal.h）
 
 Spring *g_springs[CAP_SPRINGS];
@@ -99,7 +99,7 @@ Screen screen = SC_BOOT;
 
 float clockT = 0.f, idle = 0.f, charge = 0.f;
 bool holding = false;
-char g_toastBuf[48] = {0};
+char g_toastBuf[TOAST_TEXT_MAX] = {0};
 bool g_toastMorph = false;
 const char *toastText = g_toastBuf;
 float toastLeft = 0.f, scrollLeft = 0.f;
@@ -126,7 +126,7 @@ float g_lastZoomT = 0.f;
 float g_pageE = 0.f;
 bool g_pageSub = false;
 
-ToastMsg g_tq[4];
+ToastMsg g_tq[TOAST_Q];
 int g_tqH = 0, g_tqN = 0;
 float g_toastW = 0.f;
 

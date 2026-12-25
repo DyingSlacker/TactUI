@@ -70,7 +70,8 @@ struct Item
   bool hasDef = false;
   bool on = false;
   // K_NUM 的取值域与步进：setNum 按它夹取，面板按 vstep 步进、进度条按
-  // (v-min)/(max-min) 归一。vmax 上限 999 是因为数值面板只有 3 个滚动数字槽；
+  // (v-min)/(max-min) 归一。vmax 上限 999 是“整数三位”的显示约定（面板滚动槽
+  // CAP_NUM_SLOTS = 5，另留符号位与边距）；
   // 构造期越界置 MF_NUMRANGE 并退回 0..100/5，不会建出一个画不出来的项。
   int16_t vmin = 0, vmax = 100;
   // vstep 是 int16_t 而不是 uint8_t：步长可以合法地大于 255（0..999 的域里

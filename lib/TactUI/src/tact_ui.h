@@ -18,9 +18,11 @@
 
 /** @name 显示与帧缓冲常量
  * @{ */
-#define TACT_UI_WIDTH 128                 /**< 屏幕宽度（像素） */
-#define TACT_UI_HEIGHT 64                 /**< 屏幕高度（像素） */
-#define TACT_UI_FB_BYTES 1024             /**< present 打包输出字节数（1bpp，8 页 × 128 列） */
+// 说明性常量：内核布局与帧缓冲按 128×64 固定设计，以下三值仅作文档与外部对接参考，
+// 修改它们不会改变内核行为（换屏需同步改布局坐标、行/格几何与平台显示驱动）。
+#define TACT_UI_WIDTH 128                 /**< 屏幕宽度（像素，固定） */
+#define TACT_UI_HEIGHT 64                 /**< 屏幕高度（像素，固定） */
+#define TACT_UI_FB_BYTES 1024             /**< present 打包输出字节数（1bpp，8 页 × 128 列，固定） */
 #define TACT_UI_VERSION "1.1.0"           /**< 接口版本（semver：1.1 = 只加能力，无破坏性改名） */
 /** @} */
 
