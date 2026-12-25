@@ -251,7 +251,7 @@ static void drawIcons()
     const bool sel = n == pick;
     const int tx = iconSlotX(n);
     // HTML: Math.round((Math.floor(n/4) - menu.x) * 128)，先乘后取整。
-    const int rel = JR(((float)(n >> 2) - menu.x) * 128.f);
+    const int rel = JR(((float)iconPage(n) - menu.x) * 128.f);
     const int X = mid + tx + rel;
     const int on = sel ? SINK : 0;
     const int lift = sel ? JR(max(0.f, hop.x) * .5f) : 0;

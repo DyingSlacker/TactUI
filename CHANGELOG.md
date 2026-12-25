@@ -35,11 +35,13 @@ git 历史（`git log`）与 `.workbuddy/memory/YYYY-MM-DD.md`。
 
 - **图标菜单项数可配置**：页数与顶部指示器行程改由 `ROOT_COUNT` 推出（原来分母写死 7），
   末页不足 `ROOT_COLS`（4）项时整行居中；绘制、焦点锚点、缩放转场、返回动画四处坐标
-  统一走 `constexpr iconSlotX()`。默认 `ROOT_COUNT = 8` 时几何与像素完全不变。
+  统一走 `constexpr iconSlotX()`，翻页判定/转场统一走 `constexpr iconPage()`
+  （不再写死 `>> 2`），整页居中基准随 `ROOT_COLS`（限 1..4 列）计算。
+  默认 `ROOT_COUNT = 8`、`ROOT_COLS = 4` 时几何与像素完全不变。
 
 - **清理等价硬编码**：新增 `TOAST_Q`（环形队列容量与位掩码同源，配 2 的幂断言）、
-  `TOAST_TEXT_MAX`（三处文本缓冲统一）、`KNOBS`/`HSLOTS`（声明与循环上界同源）；
-  `LEVEL_MAX` 层相机、`knobs`/`hslots`/`sleepNow` 弹簧数组改循环或 `sizeof` 推导，
+  `TOAST_TEXT_MAX`（三处文本缓冲统一）、`HSLOTS`（声明与循环上界同源）；
+  `LEVEL_MAX` 层相机、`hslots`/`sleepNow` 弹簧数组改循环或 `sizeof` 推导，
   `SEG[0]` 替代裸 18；`TACT_UI_WIDTH/HEIGHT/FB_BYTES` 标明为固定设计边界的说明性
   常量，避免误以为改宏即可换屏。全部为等值替换，值不变（仅 `tact_api.cpp.o` 的
   `.text` 因循环替代手写注册 +56 B，data/bss 与其余所有目标文件全等）。

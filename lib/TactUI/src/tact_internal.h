@@ -269,14 +269,20 @@ extern const TactGlyph *g_glyphMap[128];
 
 extern Item *g_root[ROOT_COUNT];
 
+// 图标页索引：每页 ROOT_COLS 格，翻页判定/转场与坐标共用这一处。
+constexpr int iconPage(int n) { return n / ROOT_COLS; }
+
+static_assert(ROOT_COLS >= 1 && ROOT_COLS <= 4, "ROOT_COLS 超出 128px 屏的 4 列格距");
+
 // 图标格 x 坐标：每页 ROOT_COLS 格，末页不足时整行居中。
 // 绘制、焦点锚点、缩放转场、半路返回动画共用这一处，避免四处坐标不一致。
 constexpr int iconSlotX(int n)
 {
-  const int page = n / ROOT_COLS;
+  const int page = iconPage(n);
   const int left = ROOT_COUNT - page * ROOT_COLS;
   const int cnt = left < ROOT_COLS ? left : ROOT_COLS;
-  return 2 + (n % ROOT_COLS) * 32 + (ROOT_COLS - cnt) * 16;
+  // 整页居中基准 + 末页不足整行居中。
+  return (128 - ROOT_COLS * 32) / 2 + 2 + (n % ROOT_COLS) * 32 + (ROOT_COLS - cnt) * 16;
 }
 extern Item *g_leaves[CAP_LEAVES];
 extern int g_nleaves;

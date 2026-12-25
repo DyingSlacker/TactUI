@@ -238,7 +238,7 @@ static void updateSceneTargets(float dt, bool plain)
     rowS[r].damping = opening ? .58f : 1.f;
   }
   pageA.t = (float)pick;
-  menu.t = (float)(pick >> 2);
+  menu.t = (float)iconPage(pick);
   // 层间滑动结束（或已经离开列表页）就撤掉同时绘制的那一层。
   if (nestOther >= 0 && (screen != SC_LIST || nestRows[3].x >= .999f))
     nestOther = -1;

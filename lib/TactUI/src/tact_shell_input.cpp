@@ -70,7 +70,7 @@ void step(int dir)
       (dir > 0 ? card.lo : card.hi).v += dir * 130.f;
       return;
     }
-    const bool flip = (n >> 2) != (pick >> 2);
+    const bool flip = iconPage(n) != iconPage(pick);
     pick = n;
     since = 0;
     hop.v += 45;
