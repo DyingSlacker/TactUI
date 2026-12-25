@@ -44,6 +44,12 @@ git 历史（`git log`）与 `.workbuddy/memory/YYYY-MM-DD.md`。
   常量，避免误以为改宏即可换屏。全部为等值替换，值不变（仅 `tact_api.cpp.o` 的
   `.text` 因循环替代手写注册 +56 B，data/bss 与其余所有目标文件全等）。
 
+- **引擎去除 demo 业务残留**：第 3 号图标（三条旋钮）的 `knobs[3]` 从内核移到
+  `src/demo_app.cpp`（`demoKnobs`）：定义、初值、`addSpring` 注册、目标写入全部
+  归应用侧（`appInit` / `appDataTick`），内核不再含 `pick == 3` 等业务语义。
+  改图标顺序/个数不再触发错位动画；引擎 ELF 无 `knobs` 符号。PC 侧 600 帧哈希
+  （含 `pick == 3` 旋钮路径）搬移前后逐帧一致。
+
 ### 自检基线
 
 - 字库空格推进属于视觉修复，改变了冻结脚本与各功能脚本中的带空格文案像素；

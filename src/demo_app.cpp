@@ -18,6 +18,10 @@ namespace tacti {
 // ---------------------------------------------------------------------------
 // 采样数据（温度曲线）：缓冲、计数与时钟都属应用内容。
 // ---------------------------------------------------------------------------
+// 第 3 号图标（三条旋钮）的三根弹簧：纯 demo 内容，由应用侧注册进引擎积分表，
+// 目标值在 dataTick 里写，引擎不感知它们的存在。
+static Spring demoKnobs[3];
+
 static float samples[57];
 static float sampleClock = 0.f;
 static int sampleN = 60;
@@ -246,6 +250,11 @@ static void appInit()
   setHomeTemp(0); // 初始化主页大数字槽位
   sampleClock = 0;
   sampleN = 60;
+  demoKnobs[0] = Spring(4, .3f, .55f);
+  demoKnobs[1] = Spring(11, .3f, .55f);
+  demoKnobs[2] = Spring(7, .3f, .55f);
+  for (int i = 0; i < 3; i++)
+    addSpring(&demoKnobs[i]);
 }
 
 // ---------------------------------------------------------------------------
@@ -258,9 +267,13 @@ static bool appCalm() { return iconOn(g_calm); }
 static bool appAutoSleep() { return iconOn(g_autoSleep); }
 static bool appIconOn(int n) { return iconOn(n == 2 ? g_wireless : g_root[n]); }
 
-// 每帧采样推进：移位、取新值、按升降滚动主页大数字。原 updateSampling 的采样段逐字搬移。
+// 每帧应用内容推进：三条旋钮的目标值 + 采样移位/取新值/主页大数字滚动。
 static void appDataTick(float dt)
 {
+  // 三条旋钮的目标值：进入第 3 号图标时换到活动姿态，其余时候回到常态。
+  for (int i = 0; i < 3; i++)
+    demoKnobs[i].t = (screen == SC_ICONS && pick == 3) ? (i == 0 ? 10.f : i == 1 ? 3.f : 9.f)
+                                                       : (i == 0 ? 4.f : i == 1 ? 11.f : 7.f);
   sampleClock += dt;
   if (sampleClock > .25f)
   {
@@ -803,7 +816,7 @@ static void iconKnobs(IconPen &p)
 {
   for (int i = 0; i < 3; i++)
   {
-    const int b = 3 + i * 5, k = JR(knobs[i].x);
+    const int b = 3 + i * 5, k = JR(demoKnobs[i].x);
     p.R(1, b, 16, 1);
     p.R(k, b - 2, 5, 5, 0);
     p.box(k, b - 2, 5, 5);

@@ -211,9 +211,6 @@ static void updateSceneTargets(float dt, bool plain)
   fill.t = ((pf & PG_NOFILL) || holding || charge > 0.f) ? 0.f : 1.f;
   page.t = ((screen == SC_CHART && chartFromMenu) || (pf & PG_SLIDE)) ? 1.f : 0.f;
   since += dt;
-  for (int i = 0; i < 3; i++)
-    knobs[i].t = (screen == SC_ICONS && pick == 3) ? (i == 0 ? 10.f : i == 1 ? 3.f : 9.f)
-                                                   : (i == 0 ? 4.f : i == 1 ? 11.f : 7.f);
   for (int r = 0; r < 4; r++)
   {
     pageRows[r].t = page.t;

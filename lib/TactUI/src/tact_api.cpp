@@ -52,9 +52,6 @@ void tact_ui_init()
   // 各自为政的动画。再软会显得滞后，再硬会和数字的滚动叠加成抖动。
   numSlide = Spring(0, .32f, .58f);
   numSlide.snapMul = 5.f;
-  knobs[0] = Spring(4, .3f, .55f);
-  knobs[1] = Spring(11, .3f, .55f);
-  knobs[2] = Spring(7, .3f, .55f);
 
   // 复位卡片四边与主弹簧的运动状态到冷启动值（配置项保留）。否则重复调用 init
   // 会带着上一次运行收尾时的 x/v 开场，违反头文件“重复调用等价于冷启动”的契约。
@@ -138,8 +135,6 @@ void tact_ui_init()
     addSpring(&rowS[r]);
     addSpring(&nestRows[r]);
   }
-  for (int p = 0; p < KNOBS; p++)
-    addSpring(&knobs[p]);
   for (int p = 0; p < CAP_NUM_SLOTS; p++)
     addSpring(&slots[p].s);
   for (int i = 0; i < HSLOTS; i++)

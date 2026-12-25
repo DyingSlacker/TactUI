@@ -67,8 +67,7 @@ const int LEVEL_MAX = 4;
 const int TOAST_Q = 4;
 static_assert((TOAST_Q & (TOAST_Q - 1)) == 0, "TOAST_Q 须为 2 的幂");
 const int TOAST_TEXT_MAX = 48;
-// 引擎内部固定长度数组：声明与循环上界共用，避免加元素时漏注册/漏清零。
-const int KNOBS = 3;
+// 主页大数字滚动槽位数：声明与循环上界共用，避免加元素时漏注册/漏清零。
 const int HSLOTS = 4;
 
 extern const int SEG[2];

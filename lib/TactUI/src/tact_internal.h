@@ -203,7 +203,7 @@ extern Spring ld, menu;
 extern Spring chartPos, shake;
 // 小组件屏间滑动进度（0=旧屏，1=新屏就位），手感与 chartPos 一致。
 extern Spring widgetPos;
-extern Spring segX, hop, knobs[KNOBS];
+extern Spring segX, hop;
 // TIME 调整时只让卡片内的数字弹一下，外框保持不动（反馈发生在内容而非容器）。
 extern Spring timeDigit;
 // 展开组：每个子项一根高度弹簧（0 = 收在父行里，1 = 整行 16px）。
