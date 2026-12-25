@@ -206,6 +206,9 @@ static void buildModel()
   aboutSub[1] = model;
   g_root[6] = newGroup("ABOUT", aboutSub, 2);
   g_root[7] = mk("POWER", K_OFF);
+  // 第 9 项：3 页（4+4+1）的末页居中样例，同时多一个 K_INFO 提示项。
+  g_root[8] = mk("NOTES", K_INFO);
+  g_root[8]->info = "2 NEW";
 
   // root.flatMap(i => i.sub || [i])，顺序保持一致
   addLeaf(g_bright);
@@ -229,6 +232,7 @@ static void buildModel()
   addLeaf(samplesItem);
   addLeaf(logSw); // 嵌套层的开关也必须进表，否则 a/b 弹簧不会跟随 on 变化
   addLeaf(g_root[7]);
+  addLeaf(g_root[8]);
 
   // 稳定身份：存档 key 用 user，不用 n。n 是屏上文案，改文案就把存储 key 弄坏了；
   // 引擎完全不碰 user，它只是“这一项是谁”的标签。

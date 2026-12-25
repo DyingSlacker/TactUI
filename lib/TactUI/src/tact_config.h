@@ -32,11 +32,11 @@ extern const float BOUNCE;
 
 // 容量上限集中声明：编译期断言保证模型构建不会越界，运行期写入再加一道保护，
 // 避免后续扩展菜单时悄悄踩坏相邻静态数据。
-// 实测（native-check/count.exe）：items 49 / leaves 37 / 开关弹簧 30 / 弹簧 93。
+// 实测（native-check/count.exe）：items 52 / leaves 40 / 开关弹簧 30 / 弹簧 98。
 // 每次扩菜单先跑一遍 count，再回填这里的数字，别靠心算。
 // 根图标数与每页格数：g_root 数组、栈底 lvl().count、页数、指示器行程都由此推出。
 // 页数 = (ROOT_COUNT + ROOT_COLS - 1) / ROOT_COLS；末页不足 ROOT_COLS 项时整行居中。
-const int ROOT_COUNT = 8;
+const int ROOT_COUNT = 9;
 const int ROOT_COLS = 4;
 const int CAP_ITEMS = 56;
 const int CAP_LEAVES = 44;
@@ -50,14 +50,14 @@ const int CAP_OPTS = 12;
 // 128px 屏最多放 7 位，5 位是“留够标题和边距”的实用上限）。
 // 非负数用不到的槽是空格，绘制端直接跳过 —— 槽位扩到 5 对整数行零像素影响。
 const int CAP_NUM_SLOTS = 5;
-// 实测（native-check/entry_audit.exe springs）：demo 树 94 根 + 两根备用 = 96。
-// 从 96 提到 112：注册表满了 addSpring 是**静默丢弃**，那个开关的动画就永远不动
-// （模型值照改、屏上不动），而 demo 已经正好卡在上限、零余量。多留 16 根给应用加行。
+// 实测（native-check/count.exe）：demo 共注册 98 根（含应用侧 3 根演示旋钮与
+// g_faultA/g_faultB 备用）。注册表满了 addSpring 是**静默丢弃**，那个开关的动效
+// 就永远不动（模型值照改、屏上不动）；112 给 demo 留 14 根余量给应用加行。
 const int CAP_SPRINGS = 112;
-static_assert(CAP_ITEMS >= 49, "CAP_ITEMS 不足：菜单模型会越界");
-static_assert(CAP_LEAVES >= 37, "CAP_LEAVES 不足：扁平菜单会越界");
+static_assert(CAP_ITEMS >= 52, "CAP_ITEMS 不足：菜单模型会越界");
+static_assert(CAP_LEAVES >= 40, "CAP_LEAVES 不足：扁平菜单会越界");
 static_assert(CAP_SWITCH_SPRINGS >= 30, "CAP_SWITCH_SPRINGS 不足：开关弹簧会越界");
-static_assert(CAP_SPRINGS >= 93, "CAP_SPRINGS 不足：弹簧注册表会越界");
+static_assert(CAP_SPRINGS >= 98, "CAP_SPRINGS 不足：弹簧注册表会越界");
 
 // 导航层级栈固定深度：不引入堆，也不破坏自检的确定性。
 const int LEVEL_MAX = 4;

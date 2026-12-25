@@ -37,7 +37,7 @@ git 历史（`git log`）与 `.workbuddy/memory/YYYY-MM-DD.md`。
   末页不足 `ROOT_COLS`（4）项时整行居中；绘制、焦点锚点、缩放转场、返回动画四处坐标
   统一走 `constexpr iconSlotX()`，翻页判定/转场统一走 `constexpr iconPage()`
   （不再写死 `>> 2`），整页居中基准随 `ROOT_COLS`（限 1..4 列）计算。
-  默认 `ROOT_COUNT = 8`、`ROOT_COLS = 4` 时几何与像素完全不变。
+  当前 demo 为 `ROOT_COUNT = 9`、`ROOT_COLS = 4`（3 页，末页 1 项居中）。
 
 - **清理等价硬编码**：新增 `TOAST_Q`（环形队列容量与位掩码同源，配 2 的幂断言）、
   `TOAST_TEXT_MAX`（三处文本缓冲统一）、`HSLOTS`（声明与循环上界同源）；
