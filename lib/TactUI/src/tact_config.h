@@ -34,8 +34,10 @@ extern const float BOUNCE;
 // 避免后续扩展菜单时悄悄踩坏相邻静态数据。
 // 实测（native-check/count.exe）：items 49 / leaves 37 / 开关弹簧 30 / 弹簧 93。
 // 每次扩菜单先跑一遍 count，再回填这里的数字，别靠心算。
-// 根图标数：g_root 数组与栈底 lvl().count 共用，免得 8 这个数字散在三个文件里。
+// 根图标数与每页格数：g_root 数组、栈底 lvl().count、页数、指示器行程都由此推出。
+// 页数 = (ROOT_COUNT + ROOT_COLS - 1) / ROOT_COLS；末页不足 ROOT_COLS 项时整行居中。
 const int ROOT_COUNT = 8;
+const int ROOT_COLS = 4;
 const int CAP_ITEMS = 56;
 const int CAP_LEAVES = 44;
 const int CAP_SWITCH_SPRINGS = 32;

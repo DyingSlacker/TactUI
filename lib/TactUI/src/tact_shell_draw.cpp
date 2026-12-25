@@ -241,15 +241,15 @@ static void drawIcons()
   const int head = off(0), mid = off(1), foot = off(3);
   text("MENU", head + 3, 2);
   rect(head + 89, 5, 36, 1);
-  rect(head + 89 + JR(clampf(pageA.x / 7.f, 0.f, 1.f) * 26.f), 4, 10, 3);
+  rect(head + 89 + JR(clampf(pageA.x / (float)max(1, ROOT_COUNT - 1), 0.f, 1.f) * 26.f), 4, 10, 3);
   rect(head, 11, 128, 1);
-  // 按根表长度铺格子（不是写死 8）：空槽不画框，光标也走不到（输入层同一条上限）。
+  // 按根表长度铺格子（末页不足 ROOT_COLS 项时整行居中）：空槽不画框，按 OK 无响应。
   for (int n = 0; n < ROOT_COUNT; n++)
   {
     if (!g_root[n])
       continue;
     const bool sel = n == pick;
-    const int tx = 2 + (n % 4) * 32;
+    const int tx = iconSlotX(n);
     // HTML: Math.round((Math.floor(n/4) - menu.x) * 128)，先乘后取整。
     const int rel = JR(((float)(n >> 2) - menu.x) * 128.f);
     const int X = mid + tx + rel;
@@ -939,7 +939,7 @@ static void draw()
       const int keep = SINK;
       SINK = 0;
       drawIcons();
-      const int tx = 2 + (pick % 4) * 32;
+      const int tx = iconSlotX(pick);
       rect(tx, 15, 28, 26, 0);
       if (z > .12f)
         dim();

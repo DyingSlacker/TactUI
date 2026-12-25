@@ -268,6 +268,16 @@ extern int SLIDE_Y;
 extern const TactGlyph *g_glyphMap[128];
 
 extern Item *g_root[ROOT_COUNT];
+
+// 图标格 x 坐标：每页 ROOT_COLS 格，末页不足时整行居中。
+// 绘制、焦点锚点、缩放转场、半路返回动画共用这一处，避免四处坐标不一致。
+constexpr int iconSlotX(int n)
+{
+  const int page = n / ROOT_COLS;
+  const int left = ROOT_COUNT - page * ROOT_COLS;
+  const int cnt = left < ROOT_COLS ? left : ROOT_COLS;
+  return 2 + (n % ROOT_COLS) * 32 + (ROOT_COLS - cnt) * 16;
+}
 extern Item *g_leaves[CAP_LEAVES];
 extern int g_nleaves;
 extern Spring g_switchSprings[CAP_SWITCH_SPRINGS];

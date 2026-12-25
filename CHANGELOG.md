@@ -31,6 +31,12 @@ git 历史（`git log`）与 `.workbuddy/memory/YYYY-MM-DD.md`。
 - **工具/移植**：`capture_selftest.py` 改为复位释放前清输入，超时缺 `FNUM` 返回非 0；
   核心补 `<stdlib.h>`（`abs`）；`radioGroup` 语义值数组重载接受 `const int[]`。
 
+### 改进
+
+- **图标菜单项数可配置**：页数与顶部指示器行程改由 `ROOT_COUNT` 推出（原来分母写死 7），
+  末页不足 `ROOT_COLS`（4）项时整行居中；绘制、焦点锚点、缩放转场、返回动画四处坐标
+  统一走 `constexpr iconSlotX()`。默认 `ROOT_COUNT = 8` 时几何与像素完全不变。
+
 ### 自检基线
 
 - 字库空格推进属于视觉修复，改变了冻结脚本与各功能脚本中的带空格文案像素；

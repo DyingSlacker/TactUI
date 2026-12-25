@@ -997,7 +997,7 @@ static void leaveList();
 static R anchorBoot(Item *) { return clockT < .25f ? makeR(63, 31, 2, 2) : makeR(14, 31, 100, 2); }
 static R anchorSleep(Item *) { return clockT < .22f ? makeR(14, 31, 100, 2) : makeR(63, 31, 2, 2); }
 static R anchorHome(Item *) { return makeR(8, 55, 70, 3); }
-static R anchorIcons(Item *) { return makeR((float)(2 + (pick % 4) * 32), 15.f, 28.f, 26.f); }
+static R anchorIcons(Item *) { return makeR((float)iconSlotX(pick), 15.f, 28.f, 26.f); }
 static R anchorListAt(const Level &L, Item *it)
 {
   if (!it) // 列表层里出现空指针（应用运行期改了 items）：给一个 2×2 的框，不崩

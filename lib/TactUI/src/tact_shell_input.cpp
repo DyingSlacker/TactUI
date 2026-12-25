@@ -470,7 +470,7 @@ static void goBack()
       (fabsf(zoom.x) > .002f || fabsf(zoom.v) > .02f))
   {
     const float p = clampf(zoom.x, -.14f, 1.f);
-    const int tx = 2 + (pick % 4) * 32;
+    const int tx = iconSlotX(pick);
     const int X = JR(lerpf((float)tx, -2.f, p)), Y = JR(lerpf(15.f, -2.f, p));
     const int X2 = JR(lerpf((float)tx + 28.f, 130.f, p)), Y2 = JR(lerpf(41.f, 66.f, p));
     card.lo.x = (float)X;
