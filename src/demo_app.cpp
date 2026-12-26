@@ -359,7 +359,7 @@ static void appDataTick(float dt)
 static void appSyncDone()
 {
   // 错误状态随消息入队，只有轮到它显示时才生效，不会错盖到别的提示上。
-  const R loadBox = LOAD_BOX_DONE;
+  const R loadBox = loadBoxRect(true);
   const bool ok = iconOn(g_wireless);
   sayFrom(ok ? "SYNCED" : "NO LINK", ok, &loadBox, .5f, false, !ok, true);
 }
@@ -541,12 +541,6 @@ static void appRestored()
 // ---------------------------------------------------------------------------
 // 主页 / 曲线页内容
 // ---------------------------------------------------------------------------
-static void header(const char *title, int x, int y, float w)
-{
-  text(title, x + 5, y + 4);
-  rect(x, y + 14, w, 1);
-}
-
 // ---------------------------------------------------------------------------
 // 大号读数排版：小数点只占半格（12px @4x / 9px @3x / 6px @2x）。
 //
@@ -971,11 +965,16 @@ static void drawIcon(int n, float x, float y, float t, bool on)
 // ---------------------------------------------------------------------------
 static void loadContent(int x, int y)
 {
-  header("SYNC", x, y, 56);
+  // 标题取 K_SYNC 项文案（rowLabel 可动态覆盖）；窗口已由引擎按 tact_load_width()
+  // 居中撑宽，分隔线跟着窗口走，四个点仍以屏幕中线（x=64）对称。
+  // 卡片带白→黑抖动填充，全部内容用 XOR（mode 2）叠画，白底时呈黑、黑底时呈白。
+  const float w = loadBoxWidth();
+  text(loadTitle(), x + 5, y + 4, 1, 2);
+  rect(x, y + 14, w, 1, 2);
   for (int i = 0; i < 4; i++)
   {
     const float up = max(0.f, sinf(spin * 9.f - i * .8f));
-    rect(47 + i * 9, JR(y + 24.f - up * 4.f), 6, 6);
+    rect(47 + i * 9, JR(y + 24.f - up * 4.f), 6, 6, 2);
   }
 }
 

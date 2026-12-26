@@ -434,6 +434,20 @@ static void dlgContentRoute(int x, int y)
     dlgBody(x, y);
 }
 
+// SYNC 加载框内容外壳：与 toast 共用白→黑抖动填充（toastMix），应用内容叠在
+// 填充上——因此 loadContent 必须用 XOR（text/rect mode=2）绘制，白底时呈黑字，
+// 黑底时呈白字；填充随展开碎成点阵退为黑，关闭时反向聚白。
+static void loadCardContent(int x, int y)
+{
+  const float w = loadBoxWidth();
+  const float density = clamp01(1.f - 1.2f * toastMix.x);
+  rect(x, y, w, LOAD_BOX.h, 0); // 先清空卡片内部
+  if (density > 0.f)
+    rect(x, y, w, LOAD_BOX.h, 1, density); // 白 -> 黑抖动填充
+  if (TACT_APP.loadContent)
+    TACT_APP.loadContent(x, y);
+}
+
 // toast 卡片直接由光标四边弹簧画出来（demo 的核心思路）：弹出时四边形变到
 // 卡片矩形，关闭时目标回原光标，回弹和任何其他焦点移动完全一致；全程只有
 // 一张卡，不会出现“卡片还没回去、原位又冒出一张”或空框残留。
@@ -453,21 +467,15 @@ static void drawFloatingCard()
   if (m > .4f)
     dim();
   cardShell(X, Y, W, H, sink, m > .1f, true, H > 8);
-  if (m > .35f)
+  // 展开到 35% 后画内容；关闭尾段（!floatOpen）还要继续画，让反向聚白的填充
+  // 跟到卡片消失为止——toast 与加载框共用这层填充，所以门限一致。
+  if (m > .35f || !floatOpen())
   {
     if (g_shownLoad)
-      withCardContent(X, Y, W, H, sink, TACT_APP.loadContent, 36, 14);
+      withCardContent(X, Y, W, H, sink, loadCardContent, 64 - JR(loadBoxWidth() / 2.f), 14);
     else
       withCardContent(X, Y, W, H, sink, toastContent, 64 - JR(g_toastW / 2.f),
                       32 - JR(cardH() / 2.f));
-  }
-  else if (!floatOpen() && !g_shownLoad)
-  {
-    // 关闭尾段：卡片仍在收拢时继续画内容，让反向聚白的填充跟到卡片消失为止；
-    // 原门限 .35 会在白还没聚齐时截断内容，视觉上是硬切。加载框没有填充动画，
-    // 保持原门限让它提前让位。
-    withCardContent(X, Y, W, H, sink, toastContent, 64 - JR(g_toastW / 2.f),
-                    32 - JR(cardH() / 2.f));
   }
 }
 

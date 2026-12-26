@@ -113,9 +113,10 @@ extern const float CARD_DRAW_MIN;
 extern const float CARD_H, CARD_H_ERR;
 extern const float TOAST_HOLD;
 
-// SYNC 加载框几何。这三个数原来分散在四处（形变目标 14.5、接续 toast 15、
-// 内容绘制 36/14），不是同一个值也不是笔误：14.5 是弹簧目标，15 是加载结束后
-// 继续形变的起点，内容原点 14 让边框落在 15。统一命名后再改就有据可依。
+// SYNC 加载框基准几何（原四处分散值统一命名：14.5 是弹簧目标，15 是加载结束后
+// 接续 toast 的起点，内容原点 14 让边框落在 15）。宽度 56 只是最小宽度：实际宽度
+// 按 K_SYNC 项标题文字自适应（tact_load_width()，左右各留 5px、夹在 [56,128] 并取
+// 偶数），窗口始终以 x=64 居中；高度固定 35。填充与 toast 共用 toastMix 白→黑动画。
 extern const R LOAD_BOX;
 extern const R LOAD_BOX_DONE;
 

@@ -110,6 +110,7 @@ R dlgFrom = {63, 31, 2, 2};
 const Item *dlgItem = 0; // 当前（或刚关闭）的对话框项：收尾动画期间 cur() 已回落，仍需它
 int choice = 0, seg = 0;
 float loading = 0.f;
+const Item *loadItem = 0; // 当前加载框对应的 K_SYNC 项：标题取 labelOf（rowLabel 可覆盖）
 bool g_shownLoad = false;
 bool errLook = false;
 float spin = 0.f;
@@ -157,6 +158,30 @@ const char *rowValueOf(const Item *it)
   if (it->kind != K_ACT && it->kind != K_INFO)
     return 0;
   return TACT_APP.rowValue(it);
+}
+
+// SYNC 加载框：标题取 K_SYNC 项文案，窗口宽度按文字自适应（见 tact_load_width）。
+const char *loadTitle() { return labelOf(loadItem); }
+
+float loadBoxWidth()
+{
+  // 标题左右各留 5px，外加 textWidth 末尾让掉的那 1px 格宽：总和正好是各字推进之和 + 10，
+  // 取偶数后居中 x = 64 - w/2 落在整数像素上（弹簧收尾不会停在 .5 来回跳）。
+  // 最小沿用旧加载框 56；标题再长也夹到屏宽 128，超出部分由卡片内裁剪兜住。
+  int w = (int)(width(loadTitle()) + 11.f);
+  if (w & 1)
+    ++w;
+  if (w < 56)
+    w = 56;
+  if (w > 128)
+    w = 128;
+  return (float)w;
+}
+
+R loadBoxRect(bool done)
+{
+  const float w = loadBoxWidth();
+  return makeR(64.f - w / 2.f, done ? LOAD_BOX_DONE.y : LOAD_BOX.y, w, LOAD_BOX.h);
 }
 
 float g_powPos[257], g_powSize[257];

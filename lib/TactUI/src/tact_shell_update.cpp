@@ -162,7 +162,7 @@ static void updateFocusTarget(Item *it, bool plain)
   }
   else if (loading > 0.f)
   {
-    target = LOAD_BOX;
+    target = loadBoxRect(false); // 宽度按 K_SYNC 标题文字自适应（最小 56，居中）
     resp = .32f;
   }
   else if (toast.x > CARD_DRAW_MIN)
@@ -301,7 +301,10 @@ static void updateSampling(float dt, Item *it)
   // （toastLeft > 0）才清，于是 app 没接 syncDone —— 没人接班的那次 —— 它会一直
   // 挂着。清在 floatActive() 之后：收起尾段还要按加载内容画，尾段结束卡片已不画。
   if (loading <= 0.f && !floatActive())
+  {
     g_shownLoad = false;
+    loadItem = 0; // 卡片彻底收起后释放：tact_load_title/width 回到未加载态（""/56）
+  }
   spin += dt;
   if (it && it->kind == K_OPTS)
     wheel.t = (float)it->i;
@@ -400,7 +403,11 @@ static void updateFeedback(bool plain)
   // 形变进度同时服务于 toast 和 SYNC 加载框：两者都是光标卡片的一种形态。
   toast.t = floatOpen() ? 1.f : 0.f;
   if (toastLeft > 0.f)
+  {
     g_shownLoad = false;
+    if (loading <= 0.f)
+      loadItem = 0; // 新 toast 接班：加载内容不再绘制，释放旧标题
+  }
   // 关闭阶段填充弹簧要赶在卡片收拢前聚成实心白：展开时 1.3x 的慢弹簧负责
   // “白碎成点阵”的长过程；回去若同样慢，toast.x 越过 .35 让位时密度才三成，
   // 看起来是硬切。关闭时用更快的响应，让反向聚白在卡片明显可见时就完成。

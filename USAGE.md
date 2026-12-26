@@ -137,7 +137,8 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
 花括号列表会编译失败——那是临时数组，出了这一行就销毁，而引擎存的是它的地址。
 返回 `TactApp` 时也一样，顺序都无所谓。
 
-其余类型用 `item()`：`K_HOLD` 长按恢复出厂、`K_SYNC` 加载框（结束调 `syncDone`）、
+其余类型用 `item()`：`K_HOLD` 长按恢复出厂、`K_SYNC` 加载框（标题取行文案、窗口随文字
+自适应，结束调 `syncDone`）、
 `K_INFO` 弹通知（文案取 `it->info`，图标取 `it->icon`）、`K_OFF` 睡眠、
 `K_CHART` 缩放进入小组件 `chartWidget()` 指定的屏（缺省第 0 屏）。
 
@@ -350,7 +351,7 @@ RAM、没有运行时初始化代码）。加字段时同步改 `tact_app.h` 末
 | 小组件 | `widgetCount()` / `drawWidget(i, density)` / `widgetAnchor(i)` / `chartWidget()` | 见 §6 |
 | 数据 | `dataTick(dt)` | 每帧推进应用数据 |
 | | `temp()` | 主页大数字字符串（4 个滚动槽位，如 "24.6"） |
-| 浮窗 | `dlgContent(x, y)` / `loadContent(x, y)` | 对话框（可空：非空接管内容）/ SYNC 加载框内容（x,y 为内容原点） |
+| 浮窗 | `dlgContent(x, y)` / `loadContent(x, y)` | 对话框（可空：非空接管内容）/ SYNC 加载框内容（x,y 为内容原点；标题/宽度取 K_SYNC 文案自适应，XOR 叠画在白→黑填充上，见下） |
 | | `dlgResult(it, choice)` | 对话框确认回调（左键 0 / 右键 1；BACK 取消不调用） |
 | | `syncDone()` | 加载结束提示（通常调 `sayFrom/say`） |
 | 回调 | `changed(it)` / `restored()` | 值真变了 / 冷启动批量恢复收尾（见下节） |
@@ -358,6 +359,14 @@ RAM、没有运行时初始化代码）。加字段时同步改 `tact_app.h` 末
 | | `onAct(it)` | `K_ACT` 动作行的集中兜底：项自己没带函数时才走到这里（统一打日志/上报/按 `user` 分派） |
 
 设置类钩子直接返回自己菜单项的值即可（demo：`return g_motion->v;`）。
+
+**SYNC 加载框（`K_SYNC`）**：标题取该行显示文案（`Item::n`，`rowLabel` 可动态覆盖），
+窗口宽度由引擎按 `textWidth(标题)+11`（左右各 5px 内边距 + 行末 1px 格宽）自适应，
+取偶数并夹到 `[56,128]`，始终以 x=64 居中，高度固定 35。自定义 `loadContent(x, y)`
+里用 `tact::loadTitle()` / `tact::loadWidth()` 取标题与宽度即可随标题伸缩。卡片与 toast
+共用白→黑抖动填充（`toastMix`）：进入时先铺白再碎成点阵退黑，关闭时反向聚白，因此回调
+内容必须用 XOR（`text/rect` 的 `mode=2`）叠画，白底时呈黑字、黑底时呈白字；
+`loadContent` 留空时只画卡片框与填充。
 
 **每个钩子都可以不填**，缺省行为如下（都不会崩）：
 
@@ -368,7 +377,7 @@ RAM、没有运行时初始化代码）。加字段时同步改 `tact_app.h` 末
 | `motion` / `brightness` | 50（库的默认手感）/ 100（满对比度） |
 | `invert` / `calm` / `autoSleep` / `iconOn` | `false`（不反相 / 保留回弹 / 不擅自熄屏 / 图标画“灭”态） |
 | `rowLabel` / `rowValue` | 空指针：显示 `Item::n` / `K_ACT`、`K_INFO` 行右侧画 `>`（与旧版逐像素一致） |
-| `drawHome` / `drawIcon` / `drawWidget` / `loadContent` | 该内容留黑；卡片框、转场、光标、进度条照常 |
+| `drawHome` / `drawIcon` / `drawWidget` / `loadContent` | 该内容留黑；卡片框、转场、光标、进度条照常（加载框仍画白→黑填充） |
 | `widgetCount` / `widgetAnchor` | 只有 1 屏（翻不过去）/ 屏幕中心 |
 | `chartWidget` | 0（`K_CHART` 落第 0 屏） |
 | `temp` | 空串（主页温度槽位全是空格） |
@@ -876,13 +885,16 @@ tact_notify("SYNCED", TACT_TOAST_CHECK); // 任意任务调用；第二参数是
 | `tact_notify(text, icon)` | 线程安全地排队一条外部通知 toast，由 `tact_update()` 逐个显示 |
 | `tact_page()` | 当前底层页面（`TactPage`：BOOT/HOME/CHART/ICONS/LIST/PANEL/DIALOG/TIME/SLEEP）；toast/加载框等覆盖层不改变页面值，对话框/数值选项面板/时间编辑各算一页 |
 | `tact_text_width(s, k)` | 文本像素宽（与 `text()`/`width()` 同口径，ASCII 6·k、启用补字库时空格 3·k、补字按 BDF `DWIDTH`、末尾减 1 格；空串/NULL = 0；k 可为小数） |
+| `tact_load_title()` | SYNC 加载框标题：当前 `K_SYNC` 项显示文案（`rowLabel` 可覆盖）；未加载时 `""` |
+| `tact_load_width()` | SYNC 加载框宽度（`textWidth(标题)+11` 取偶数，夹在 `[56,128]`；未加载时 56） |
 | `tact_idle_reset()` | 清零菜单按键空闲计时（供 `autoSleep()` 判断或应用侧活动后重新计时） |
 | `tact_set_sleep_timing(dimSec, sleepSec, lum)` | 运行期设置变暗/熄屏阈值（秒）与变暗倍率（0..1）；`<=0` 关闭对应行为，下一帧生效，`tact_ui_init()` 不重置 |
 | `tact_dim_sec()` / `tact_sleep_sec()` / `tact_dim_lum()` | 读回当前生效的变暗阈值、熄屏阈值与变暗倍率 |
 
 `tact.h` 另外包含 `tact_view.h`，提供同名 `tact::` 门面：
-`tact::textWidth(s, k=1.f)`、`tact::page()`、`tact::idleReset()`、`tact::setSleepTiming()`
-与 `tact::dimSec()` / `tact::sleepSec()` / `tact::dimLum()`；应用侧
+`tact::textWidth(s, k=1.f)`、`tact::loadTitle()` / `tact::loadWidth()`、`tact::page()`、
+`tact::idleReset()`、`tact::setSleepTiming()` 与 `tact::dimSec()` / `tact::sleepSec()` /
+`tact::dimLum()`；应用侧
 （`drawHome`/`drawWidget` 等回调）做右对齐/居中、按页面暂停采样或差别刷新时
 直接调用，不需要 `#include "tact_internal.h"`：
 

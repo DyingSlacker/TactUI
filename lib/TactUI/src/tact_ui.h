@@ -168,6 +168,21 @@ TactPage tact_page();
 float tact_text_width(const char *s, float k);
 
 /**
+ * @brief SYNC 加载框标题：当前 K_SYNC 项的显示文案（labelOf：rowLabel 可覆盖 n）。
+ *
+ * 加载框显示期（含收起尾段）有效；未加载时返回 ""。供自定义 loadContent 取标题。
+ */
+const char *tact_load_title();
+
+/**
+ * @brief SYNC 加载框当前宽度（像素）：按 tact_load_title() 的文字宽度自适应。
+ *
+ * 公式：tact_text_width(标题) + 11（左右各 5px 内边距 + 行末 1px 格宽），
+ * 下限 56、上限 128，向上取偶数使窗口以 x=64 整数居中；高度固定 35。
+ */
+float tact_load_width();
+
+/**
  * @brief 清零菜单按键空闲计时（idle）。
  *
  * 应用在非菜单按键的活动（PTT、外部事件）结束或进行时调用，给自动睡眠重新

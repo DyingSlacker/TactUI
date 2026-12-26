@@ -50,6 +50,10 @@ struct TactApp
   // 浮窗内容：对话框 / SYNC 加载框 / 加载完成后的提示。
   // dlgContent 非空时接管对话框内容（完全自定义）；为空则用引擎的通用
   // 对话框布局（Item 的 dlgKind/btnOk/btnCancel + 变体动画图标）。
+  // loadContent 是 SYNC 加载框内容（x,y 为卡片内容原点）：标题与窗口宽度由引擎按
+  // 当前 K_SYNC 项文案决定（labelOf/rowLabel；tact_load_title/width 可取），
+  // 最小宽 56、随标题撑宽到上限 128；卡片自带 toast 同款白→黑抖动填充，回调里
+  // 请用 XOR（text/rect mode=2）叠画内容。
   void (*dlgContent)(int x, int y);
   void (*loadContent)(int x, int y);
   void (*syncDone)();
@@ -162,7 +166,7 @@ extern const TactApp TACT_APP;
 //               没有回调：事件直接丢掉（不报错、不排队）
 //   temp        ""（主页温度槽位全是空格）
 //   dlgContent  留空 = 用引擎的通用对话框布局（Item 的 dlgKind/按钮标签）
-//   loadContent 留空 = 加载框里只有卡片底/边框，没有内容
+//   loadContent 留空 = 加载框只画卡片底/边框与白→黑填充，不画应用内容
 //   rowLabel    空指针 = 显示各 Item 自己的静态 n
 //   rowValue    空指针 = K_ACT / K_INFO 行右侧画 ">"
 //

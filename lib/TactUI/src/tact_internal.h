@@ -352,6 +352,7 @@ extern const Item *dlgItem;
 // loadFrom 已弃用：SYNC 加载框和 toast 一样由光标四边形变绘制
 extern int choice, seg;
 extern float loading;
+extern const Item *loadItem; // 当前（或刚结束）的 K_SYNC 项：加载框标题取 labelOf(loadItem)
 extern bool g_shownLoad; // 关闭回弹期间仍按加载框内容绘制
 // 错误提示状态。原来 errorOn / errLook 两个布尔在每一处都成对赋值、值恒等，
 // 属于同一语义的双源记录；合并为一个，避免将来只改一处造成绘制与吞键不一致。
@@ -557,6 +558,10 @@ void integrateSprings(float dt, bool plain);
 
 // tact_card.cpp —— toast 队列与卡片外壳
 float toastWidth(const char *s, int icon);
+// SYNC 加载框：标题（labelOf(loadItem)）与按文字自适应的整数宽度/目标矩形。
+const char *loadTitle();
+float loadBoxWidth();
+R loadBoxRect(bool done = false);
 void pushToast(const char *s, int icon, bool fromFocus, bool error, const R *from, float startX);
 void popToast(bool cold);
 void sayFrom(const char *s, int icon, const R *from, float startX, bool fromFocus, bool error,

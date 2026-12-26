@@ -1,7 +1,8 @@
 #pragma once
 
 //
-// 公共 API 门面：文本测宽、当前页面、空闲计时复位、屏幕节能阈值（只读 + 运行期设置）。
+// 公共 API 门面：文本测宽、当前页面、空闲计时复位、屏幕节能阈值（只读 + 运行期设置），
+// 以及 SYNC 加载框标题/宽度（供自定义 loadContent 排版）。
 // 只依赖 tact_ui.h 的 C 级接口，不引入内核内部头（tact_internal.h）。
 // 函数体见 tact_canvas.cpp / tact_api.cpp；只是几个内联包装，固件开销可忽略。
 //
@@ -13,6 +14,11 @@ namespace tact {
 // 文本像素宽，与 text() 同口径：ASCII 6·k、补字按 BDF DWIDTH、末尾减 1 格；
 // 空串/NULL 返回 0；k 可为小数（1.5f/2.f 等）。
 inline float textWidth(const char *s, float k = 1.f) { return tact_text_width(s, k); }
+
+// SYNC 加载框：当前标题（K_SYNC 项文案，rowLabel 可覆盖）与按文字自适应的宽度
+// （56..128，居中 x=64）；在 loadContent(x,y) 里据此画标题/分隔线即可随标题伸缩。
+inline const char *loadTitle() { return tact_load_title(); }
+inline float loadWidth() { return tact_load_width(); }
 
 // 当前底层页面（toast/加载框等覆盖层不改变结果；对话框/面板/时间页各算一页）。
 inline TactPage page() { return tact_page(); }

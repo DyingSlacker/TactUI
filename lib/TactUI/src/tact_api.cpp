@@ -160,6 +160,7 @@ void tact_ui_init()
   toastIcon = TACT_TOAST_NONE;
   choice = seg = 0;
   loading = 0;
+  loadItem = 0;
   errLook = false;
   spin = 0;
   chartFromMenu = snapFocus = false;
@@ -248,6 +249,9 @@ void tact_idle_reset()
 {
   idle = 0.f;
 }
+
+const char *tact_load_title() { return loadTitle(); }
+float tact_load_width() { return loadBoxWidth(); }
 
 void tact_set_sleep_timing(float dimAfterSec, float sleepAfterSec, float lum)
 {

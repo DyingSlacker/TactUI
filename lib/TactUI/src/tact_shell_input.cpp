@@ -373,6 +373,8 @@ static void confirm()
     {
       loading = 1.8f;
       spin = 0;
+      loadItem = it;               // 标题取该项文案（labelOf：rowLabel 可动态覆盖）
+      toastMix.x = toastMix.v = 0; // 填充从全白起：与 toast 弹出同款白→黑碎点
       return;
     }
     if (it->kind == K_ACT)

@@ -13,6 +13,25 @@ git 历史（`git log`）。
 的 UTF-8 排版/绘制路径（含掉帧修复），并新增动态行文案/右侧状态钩子与公开只读视图
 API；全部是新增能力：不接新钩子、不启用补字库时与 1.1.0 逐像素一致。
 
+### 修复：SYNC 加载框标题溢出与进入转场缺少白→黑填充
+
+- **标题自适应窗口宽度**：加载框不再固定 56px。标题取当前 `K_SYNC` 项文案
+  （`labelOf`，`rowLabel` 可动态覆盖），宽度 = `textWidth(标题)+11`（左右各 5px 内边距
+  + 行末 1px 格宽），向上取偶数使 `x=64` 整数居中，夹到 `[56,128]`；高度固定 35。
+  `LOAD_BOX`/`LOAD_BOX_DONE` 退为基准几何（最小宽度与 y 值），`loadBoxRect()` 算目标。
+- 新公开读取 API：`tact_load_title()` / `tact_load_width()`，`tact_view.h` 门面
+  `tact::loadTitle()` / `tact::loadWidth()`；demo 的 `loadContent` 改用它们画标题与
+  分隔线（spinner 仍沿 x=64 对称），K_SYNC 文案变长时不再溢出被裁。卡片彻底收起
+  （或新 toast 接班）后清空 `loadItem`，两者回到未加载态 `""` / 56，不保留旧项指针。
+- **进入/退出白→黑抖动填充**：加载框复用 toast 的 `toastMix` 填充（`loadCardContent`），
+  从列表卡片切到加载框时与 toast 一样先铺白再碎成点阵退黑，经过显示后反向聚白收拢；
+  `K_SYNC` 触发时重置 `toastMix`。`loadContent` 内容全部用 XOR（`mode=2`）叠画；
+  回调留空时只画卡片框与填充。自定义 `loadContent` 需同步改为 XOR 绘制。
+- 验证：PC `view` 新增 12 项加载框用例（宽度自适应/上限/rowLabel/填充动画/关闭释放），
+  共 51 项全 PASS；`selftest` 不触发 `K_SYNC`，554 行冻结基线与改动前逐字节一致
+  （`tools/selftest_capture_latest.txt` 未改）；实机探针截帧确认 100px / 70px 加宽框、
+  白→黑抖动填充与 BACK 反向聚白；固件 `esp32c3` 670992 B、`selftest` 417120 B。
+
 ### 新增：屏幕节能阈值（`tact_config.h` 只作默认值，运行期可调）
 
 - `tact_config.h` 新增 3 个编译期默认值（均 `#ifndef`，可用 build_flags `-D` 覆盖）：
