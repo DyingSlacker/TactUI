@@ -23,7 +23,7 @@
 #define TACT_UI_WIDTH 128                 /**< 屏幕宽度（像素，固定） */
 #define TACT_UI_HEIGHT 64                 /**< 屏幕高度（像素，固定） */
 #define TACT_UI_FB_BYTES 1024             /**< present 打包输出字节数（1bpp，8 页 × 128 列，固定） */
-#define TACT_UI_VERSION "1.1.0"           /**< 接口版本（semver：1.1 = 只加能力，无破坏性改名） */
+#define TACT_UI_VERSION "1.2.0"           /**< 接口版本（semver：1.2 = 只加能力，无破坏性改名） */
 /** @} */
 
 /** @brief 按键编码。顺序固定：平台层的按键映射表依赖它。 */

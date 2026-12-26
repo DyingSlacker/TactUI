@@ -52,7 +52,7 @@
 └─ platformio.ini           两个 env：esp32c3（正式）/ selftest（确定性自检）
 ```
 
-当前接口版本 `TACT_UI_VERSION = "1.1.0"`（两个库目录的 `library.json` 与之同步）。
+当前接口版本 `TACT_UI_VERSION = "1.2.0"`（两个库目录的 `library.json` 与之同步）。
 
 内核只操作内部帧缓冲（每像素 1 字节），按外部传入的 `dt` 积分动画；不读墙上时钟、不碰外设、不用堆。应用通过 `const TactApp TACT_APP` 函数表向引擎提供内容——换项目只替换 `demo_app.cpp`，引擎不动。
 
