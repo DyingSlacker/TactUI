@@ -13,6 +13,18 @@ git 历史（`git log`）。
 的 UTF-8 排版/绘制路径（含掉帧修复），并新增动态行文案/右侧状态钩子与公开只读视图
 API；全部是新增能力：不接新钩子、不启用补字库时与 1.1.0 逐像素一致。
 
+### 新增：屏幕节能时间可配（`TACT_DIM_SEC` / `TACT_SLEEP_SEC` / `TACT_DIM_LUM`）
+
+- 原先散落在两处的硬编码阈值收进 `tact_config.h`：
+  - `TACT_DIM_SEC`（默认 `20.0f` 秒）：空闲 `idle` 超过后 `tact_present()` 写入的对比度
+    乘 `TACT_DIM_LUM`（默认 `0.35f`），屏幕变暗。只看 `idle`，不看 `autoSleep()`。
+  - `TACT_SLEEP_SEC`（默认 `40.0f` 秒）：空闲超过后每帧询问 `TactApp.autoSleep()`，
+    返回 `true` 才进 `SC_SLEEP` 完全熄屏（未接钩子则永不自动熄屏）。
+  - 三者均可在 build_flags 用 `-D` 覆盖；默认值与原硬编码 `20.f` / `0.35f` / `40.f`
+    行为完全一致，像素与自检基线不变。
+- 文档同步：`USAGE.md` §5 新增“屏幕节能：变暗与自动熄屏”小节，更新 `autoSleep()`
+  的阈值措辞；`tact_app.h`、`tact_ui.h` 注释改为引用宏名。
+
 ### 修复：中文补字上移 1px、空格收紧到 3px、图标居中与中文测试页复选组
 
 - **中文补字整体上移 1px（随缩放 `k`）**：9×9 字形底边与 5×7 ASCII 平齐时视觉偏低

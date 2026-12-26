@@ -222,7 +222,7 @@ void tact_present(uint8_t *out, int *contrast)
   if (contrast)
   {
     const int bright = clampi(TACT_APP.brightness ? TACT_APP.brightness() : 100, 0, 100);
-    const float lum = (.45f + .55f * bright / 100.f) * (idle > 20.f ? .35f : 1.f);
+    const float lum = (.45f + .55f * bright / 100.f) * (idle > TACT_DIM_SEC ? TACT_DIM_LUM : 1.f);
     *contrast = clampi(JR(255.f * lum), 0, 255);
   }
 }

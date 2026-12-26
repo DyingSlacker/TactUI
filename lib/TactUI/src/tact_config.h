@@ -42,6 +42,21 @@ extern const int SHADOW;
 #endif
 extern const float BOUNCE;
 
+// 屏幕节能：空闲计时 idle（秒，任意菜单按键与 tact_idle_reset() 清零）超过阈值后
+//   TACT_DIM_SEC  → tact_present() 写入的对比度压到 TACT_DIM_LUM 倍（屏幕变暗，
+//                   只看 idle，不看 autoSleep）
+//   TACT_SLEEP_SEC→ 每帧询问 TACT_APP.autoSleep()，返回 true 才进 SC_SLEEP（熄屏）
+// 可在 build_flags 覆盖：-DTACT_DIM_SEC=15.0f -DTACT_SLEEP_SEC=60.0f
+#ifndef TACT_DIM_SEC
+#define TACT_DIM_SEC 20.0f
+#endif
+#ifndef TACT_SLEEP_SEC
+#define TACT_SLEEP_SEC 40.0f
+#endif
+#ifndef TACT_DIM_LUM
+#define TACT_DIM_LUM 0.35f
+#endif
+
 // 容量上限集中声明：编译期断言保证模型构建不会越界，运行期写入再加一道保护，
 // 避免后续扩展菜单时悄悄踩坏相邻静态数据。
 // 实测（native-check/count.exe，TACT_CJK_FONT=1）：items 71 / leaves 55 /

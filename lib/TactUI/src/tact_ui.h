@@ -171,6 +171,7 @@ float tact_text_width(const char *s, float k);
  * @brief 清零菜单按键空闲计时（idle）。
  *
  * 应用在非菜单按键的活动（PTT、外部事件）结束或进行时调用，给自动睡眠重新
- * 计时；也可在 autoSleep() 钩子里调用后返回 false。
+ * 计时；也可在 autoSleep() 钩子里调用后返回 false。变暗/熄屏的空闲阈值见
+ * tact_config.h 的 TACT_DIM_SEC / TACT_SLEEP_SEC（默认 20s / 40s，可 -D 覆盖）。
  */
 void tact_idle_reset();
