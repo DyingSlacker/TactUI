@@ -543,6 +543,10 @@ void rect(float x, float y, float w, float h, int mode = 1, float density = 1.f)
 void frameRect(float x, float y, float w, float h, float density = 1.f);
 void shadow(float x, float y, float w, float h, int o = 0);
 float width(const char *s, float k = 1.f);
+// 动态内容接缝：行标题（TACT_APP.rowLabel 覆盖 Item::n，空则回退 n）与
+// K_ACT/K_INFO 右侧状态（TACT_APP.rowValue，仅这两类 kind 生效）。
+const char *labelOf(const Item *it);
+const char *rowValueOf(const Item *it);
 void text(const char *s, float x, float y, float k = 1.f, int mode = 1, float density = 1.f);
 void dim();
 

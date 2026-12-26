@@ -29,7 +29,7 @@ struct TactApp
   int (*brightness)();  // 0..100，送屏对比度
   bool (*invert)();     // 送屏反相
   bool (*calm)();       // 临界阻尼（关闭回弹）
-  bool (*autoSleep)();  // 空闲自动睡眠
+  bool (*autoSleep)();  // 空闲超 40s 后每帧询问：当前允许自动睡眠吗（应用忙返回 false）
   bool (*iconOn)(int n); // 第 n 个图标的开关状态
 
   // 页面与图标绘制（引擎负责布局/转场，这里只画内容）。
@@ -108,6 +108,23 @@ struct TactApp
   // K_CHART 项按下（缩放转场）后先显示小组件第几屏。缺省（空指针）= 第 0 屏；
   // 返回值越界（<0 或 >= widgetCount()）同样夹回第 0 屏。
   int (*chartWidget)();
+
+  // 动态行文案（可空）。返回 nullptr = 用该 Item 的静态 n；返回字符串 = 本帧
+  // 以它作为标题/行名绘制。只读、不改模型：由应用持有字符串（字面量或长期有效
+  // 的缓冲），引擎在本次绘制/取宽后即丢弃指针，不保留、不复制。调用时机为
+  // 绘制相位、行焦点卡片测宽与触发提示时（每帧每可见行至多一两次），用于
+  // WIFI: <SSID>、重连状态这类运行时文案。
+  // 覆盖范围：列表行（含展开组子项）、图标页底栏选中名、面板/展开卡标题、
+  // 对话框标题、开关与 K_INFO 的 toast 标题，以及行焦点卡片的测宽；不影响
+  // info 正文、opts 选项文字、对话框正文。缺省 nullptr 时与旧版逐像素一致。
+  const char *(*rowLabel)(const tact::Item *it);
+
+  // 行右侧状态文本（可空）。仅对列表里的 K_ACT / K_INFO 行生效：返回非 nullptr
+  // 时按右对齐画在 x+121（与数值/选项右值同一条基线），并替换原来的 ">"；
+  // 返回 nullptr = 维持旧样（画 ">"）。字符串长度由应用控制：满行标签约 15 个
+  // ASCII 字符以内不会与状态相撞（如 "RECONNECT" + "BUSY"/"FAIL" 正好放得下）。
+  // 缺省 nullptr 时与旧版逐像素一致。
+  const char *(*rowValue)(const tact::Item *it);
 };
 
 extern const TactApp TACT_APP;
@@ -134,7 +151,8 @@ extern const TactApp TACT_APP;
 //   init        跳过（没有一次性初始化）
 //   motion      50（库的默认手感，与 demo 的 MOTION 出厂值一致）
 //   brightness  100（满对比度）     invert  false（不反相）
-//   calm        false（保留回弹）   autoSleep  false（不自动睡眠，别擅自熄屏）
+//   calm        false（保留回弹）   autoSleep  false（不自动睡眠，别擅自熄屏；
+//               接了的话是“允许睡吗”谓词：空闲 >40s 后每帧调用，应用忙时返回false）
 //   iconOn      false（图标画“灭”态）
 //   drawHome / drawIcon / drawWidget   该内容留黑，卡片框/转场/光标照常
 //   widgetCount 1（只有一屏，翻不过去）  widgetAnchor  屏幕中心
@@ -144,10 +162,12 @@ extern const TactApp TACT_APP;
 //   temp        ""（主页温度槽位全是空格）
 //   dlgContent  留空 = 用引擎的通用对话框布局（Item 的 dlgKind/按钮标签）
 //   loadContent 留空 = 加载框里只有卡片底/边框，没有内容
+//   rowLabel    空指针 = 显示各 Item 自己的静态 n
+//   rowValue    空指针 = K_ACT / K_INFO 行右侧画 ">"
 //
 // 字段数钉死：加字段就必须同时改断言（漏改会在编译期报出来），而不是让 sizeof
 // 悄悄变大、把按值传递/栈拷贝弄错位。
-static_assert(sizeof(TactApp) == 24 * sizeof(void *),
+static_assert(sizeof(TactApp) == 26 * sizeof(void *),
               "TactApp 字段数变了：同步更新本断言与 USAGE.md 的钩子表");
 
 } // namespace tacti

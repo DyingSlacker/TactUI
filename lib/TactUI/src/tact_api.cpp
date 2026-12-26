@@ -227,6 +227,28 @@ void tact_present(uint8_t *out, int *contrast)
   }
 }
 
+// 公共只读视图 API（声明见 tact_ui.h，tact:: 门面见 tact_view.h）。
+TactPage tact_page()
+{
+  switch (screen)
+  {
+  case SC_HOME: return TACT_PAGE_HOME;
+  case SC_CHART: return TACT_PAGE_CHART;
+  case SC_ICONS: return TACT_PAGE_ICONS;
+  case SC_LIST: return TACT_PAGE_LIST;
+  case SC_PANEL: return TACT_PAGE_PANEL;
+  case SC_DIALOG: return TACT_PAGE_DIALOG;
+  case SC_TIME: return TACT_PAGE_TIME;
+  case SC_SLEEP: return TACT_PAGE_SLEEP;
+  default: return TACT_PAGE_BOOT;
+  }
+}
+
+void tact_idle_reset()
+{
+  idle = 0.f;
+}
+
 #if TACT_SELFTEST
 // 导航栈自检（只在自检固件里编译，且在冻结脚本跑完之后调用）：
 // 验证 push 后 cur() 指向子层、二级 push 后父层 sel/cam 原样保留、

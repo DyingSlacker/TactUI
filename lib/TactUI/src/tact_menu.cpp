@@ -1010,7 +1010,7 @@ static R anchorListAt(const Level &L, Item *it)
   // 子项再缩进 8px：卡片左边落在 9，和列表里子项文字 x+14 的缩进对上
   // （参考稿的 target[0]=it.kid?9:1）。
   const float row = rowYT(L, L.sel) - L.cam.t + 1.f - (it->kidOf ? accScroll.t * 16.f : 0.f);
-  return makeR(it->kidOf ? 9.f : 1.f, row, width(it->n) + 12.f, 13.f);
+  return makeR(it->kidOf ? 9.f : 1.f, row, width(labelOf(it)) + 12.f, 13.f);
 }
 static R anchorList(Item *it) { return anchorListAt(lvl(), it); }
 static R anchorPanel(Item *) { return makeR(2, 2, 122, 58); }

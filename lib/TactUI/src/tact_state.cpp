@@ -132,6 +132,31 @@ float g_toastW = 0.f;
 
 KeyState g_keys[TACT_KEY_COUNT];
 
+// 动态行文案/右值钩子的统一入口：null 或返回 nullptr 都回退静态字段。
+// 绘制相位每帧每可见行一次；焦点卡片测宽（update）与输入相位的提示文案也会
+// 调一次。指针用完即弃、不保留。
+const char *labelOf(const Item *it)
+{
+  if (!it)
+    return "";
+  if (TACT_APP.rowLabel)
+  {
+    const char *s = TACT_APP.rowLabel(it);
+    if (s)
+      return s;
+  }
+  return it->n ? it->n : "";
+}
+
+const char *rowValueOf(const Item *it)
+{
+  if (!it || !TACT_APP.rowValue)
+    return 0;
+  if (it->kind != K_ACT && it->kind != K_INFO)
+    return 0;
+  return TACT_APP.rowValue(it);
+}
+
 float g_powPos[257], g_powSize[257];
 
 } // namespace tacti

@@ -52,6 +52,9 @@ static Item *g_displaySub[7], *g_soundSub[9], *g_systemSub[12], *g_timeSub[2];
 static Item *g_gamma, *g_offset; // 正常固件的定点小数演示行（自检树不建这两行）
 // 动作行的回调（定义在 appChanged 附近）：buildModel 里要拿它的地址。
 static void appBeep(Item *it);
+#if TACT_CJK_FONT
+static void appCjkAction(Item *it);
+#endif
 // 下面几个是“自检脚本要看的内容句柄”：正式固件里没人从外部引用，自检固件里
 // 经 demo_probe.h 的声明放开给 src/demo_probe.cpp（取句柄、取文案）。
 // 只建不上屏的测试项（RNG/FIX/PING/PONG）不在这个文件里，见 demo_probe.cpp。
@@ -91,6 +94,65 @@ static void buildSystemExtras()
   g_systemSub[9] = g_gamma;
   g_systemSub[10] = g_offset;
 }
+
+#if TACT_CJK_FONT
+// 中文排版测试组（根图标第 10 格）：只在 TACT_CJK_FONT=1 时构建并显示。
+// 18 行覆盖列表/开关/数值/小数/选项/时间/单选组/复选组/提示 toast/对话框/动作行；
+// 文案混排中文、ASCII 与全角标点，用来检查居中、右对齐、展开缩进、面板槽位与 toast 宽度。
+static Item *buildCjkDemo()
+{
+  static Item *cnSub[18];
+  static Item *cnThemeSub[3];
+  static const char *themeNames[3] = {"深色", "浅色", "跟随"};
+  static int themeVals[3] = {10, 20, 30};
+  static const char *modeOpts[3] = {"自动", "手动", "夜间"};
+  static Item *cnAlertSub[5];
+  static const char *alertNames[5] = {"温度", "电量", "无线", "定时", "更新"};
+  static const bool alertDef[5] = {true, false, true, false, false};
+
+  Item *wifi = newSw("WiFi 无线", true);
+  addLeaf(wifi);
+  Item *bright = newNum("屏幕亮度", 80);
+  addLeaf(bright);
+  Item *offset = tact::fnum("温度偏移", -35, -50, 50, 5, 2);
+  addLeaf(offset);
+  Item *mode = tact::opts("USB 模式", modeOpts);
+  addLeaf(mode);
+  Item *timer = newTime("定时关机", 7, 30);
+  addLeaf(timer);
+  Item *theme = tact::radioGroup("主题配色", cnThemeSub, themeNames, themeVals, 1);
+  // 子项必须先建好再交给 newAcc：newAcc 只给自己看到的 sub[] 写 kidOf/kidIdx，
+  // 建完组之后再往 cnAlertSub 里塞新项，它们没有 kidOf，会被当成顶层行平铺显示、
+  // 永远不参与展开/收起（上一版就是这么错的）。与 buildModel() 的 ALERTS 同序。
+  for (int i = 0; i < 5; i++)
+  {
+    cnAlertSub[i] = newCheck(alertNames[i], alertDef[i]);
+    addLeaf(cnAlertSub[i]);
+  }
+  Item *alerts = newAcc("消息提醒", cnAlertSub, 5);
+  Item *info = mk("版本信息", K_INFO);
+  // 9×9 字库下全角字宽 10；这行 8 个全角 + "24.6" = 103px，居中进 116px 卡片。
+  // （9×9 表里没有 U+2103 ℃，原串会缺字占位又超宽，故去掉单位。）
+  info->info = "你好，世界！温度24.6";
+  addLeaf(info);
+  Item *dlg = newDlg("确认重启？", "设置不会丢失", TACT_DLG_ASK, "确定", "取消");
+  addLeaf(dlg);
+  Item *act = tact::action("提示音", appCjkAction);
+
+  int n = 0;
+  n = tact::put(cnSub, n, wifi);
+  n = tact::put(cnSub, n, bright);
+  n = tact::put(cnSub, n, offset);
+  n = tact::put(cnSub, n, mode);
+  n = tact::put(cnSub, n, timer);
+  n = tact::put(cnSub, n, theme);
+  n = tact::put(cnSub, n, alerts);
+  n = tact::put(cnSub, n, info);
+  n = tact::put(cnSub, n, dlg);
+  n = tact::put(cnSub, n, act);
+  return newGroup("中文测试", cnSub, n);
+}
+#endif
 
 static void buildModel()
 {
@@ -209,6 +271,9 @@ static void buildModel()
   // 第 9 项：3 页（4+4+1）的末页居中样例，同时多一个 K_INFO 提示项。
   g_root[8] = mk("NOTES", K_INFO);
   g_root[8]->info = "2 NEW";
+#if TACT_CJK_FONT
+  g_root[9] = buildCjkDemo();
+#endif
 
   // root.flatMap(i => i.sub || [i])，顺序保持一致
   addLeaf(g_bright);
@@ -309,21 +374,63 @@ static void appDlgResult(const Item *it, int choice)
   }
 }
 
+// 文案摘取：ASCII 保留旧的“最多 9 字符 + 小写转大写”（'=' 等无字形字符仍不出现
+// 在提示里）；含非 ASCII 时按 UTF-8 码点整字复制到 cap-1 字节，不截半个汉字。
+static void labelKey(char *dst, size_t cap, const char *src)
+{
+  if (!dst || cap == 0)
+    return;
+  size_t i = 0;
+  if (!src)
+  {
+    dst[0] = 0;
+    return;
+  }
+  bool wide = false;
+  for (const char *q = src; *q; q++)
+    if ((uint8_t)*q >= 0x80)
+    {
+      wide = true;
+      break;
+    }
+  while (src[i] && i + 1 < cap)
+  {
+    const uint8_t b = (uint8_t)src[i];
+    if (b < 0x80)
+    {
+      char c = (char)b;
+      if (c >= 'a' && c <= 'z')
+        c = (char)(c - 'a' + 'A');
+      dst[i++] = c;
+      if (!wide && i >= 9)
+        break;
+    }
+    else
+    {
+      const int len = (b & 0xE0) == 0xC0 ? 2 : (b & 0xF0) == 0xE0 ? 3 : (b & 0xF8) == 0xF0 ? 4 : 1;
+      if (i + (size_t)len >= cap)
+        break;
+      for (int k = 0; k < len && src[i + k]; k++)
+        dst[i + k] = src[i + k];
+      i += (size_t)len;
+    }
+  }
+  dst[i] = 0;
+}
+
 // 回调提示文案：所有控件同一张脸——名字取 user（没挂就退回 n），值取 tact::value()。
 // 单选子项再带上“组内第几项/共几项”，一眼能和屏上的圆环位置对上。
-// 字库只有 A-Z 0-9 和 . : > / ?，所以 key 转大写、分隔符只用 ':'（'=' 没有字形）。
+// 默认 5×7 字库只有 A-Z 0-9 和 . : > / ?，所以 key 转大写、分隔符只用 ':'；
+// 启用补字库后中文名按 UTF-8 整字摘取（labelKey），不会截半个汉字。
 const char *changeText(const Item *it)
 {
-  static char buf[24];
+  static char buf[40];
   const bool radio = it->kind == tact::K_RADIO;
   const char *src = radio && it->kidOf ? it->kidOf->n : (const char *)it->user;
   if (!src)
     src = it->n;
-  char key[10];
-  int i = 0;
-  for (; src[i] && i < 9; i++)
-    key[i] = (src[i] >= 'a' && src[i] <= 'z') ? (char)(src[i] - 'a' + 'A') : src[i];
-  key[i] = 0;
+  char key[20];
+  labelKey(key, sizeof(key), src);
   if (radio && it->kidOf)
     snprintf(buf, sizeof buf, "%s:%d %d/%d", key, tact::value(it), it->kidIdx + 1,
              it->kidOf->subCount);
@@ -352,19 +459,16 @@ static void appChanged(const Item *it)
 }
 
 // 展开组文案：单选组报“组名 选中项名字”（这就是用户要的结果），复选组报
-// “组名 已勾/总数”。组名取 user（没挂就退回显示名），同 changeText 转大写——
-// 字库只有 A-Z 0-9 和 . : > / ?，小写和 '=' 都会静默丢字形。
+// “组名 已勾/总数”。组名取 user（没挂就退回显示名），同 changeText 走 labelKey：
+// ASCII 最多 9 字符转大写；中文按 UTF-8 整字摘取（启用补字库后可正常显示）。
 const char *groupText(const Item *g)
 {
-  static char buf[24];
+  static char buf[40];
   const char *src = (const char *)g->user;
   if (!src)
     src = g->n;
-  char key[10];
-  int i = 0;
-  for (; src[i] && i < 9; i++)
-    key[i] = (src[i] >= 'a' && src[i] <= 'z') ? (char)(src[i] - 'a' + 'A') : src[i];
-  key[i] = 0;
+  char key[20];
+  labelKey(key, sizeof(key), src);
   if (g->subCount > 0 && g->sub[0]->kind == tact::K_RADIO)
   {
     const int k = tact::getIndex(g);
@@ -405,6 +509,16 @@ static void appBeep(Item *it)
     return;
   tact_notify(it ? it->n : "ACT", TACT_TOAST_CHECK);
 }
+#if TACT_CJK_FONT
+// 中文测试组的动作行：弹一条中文提示，验证动作行文案与中文 toast。
+static void appCjkAction(Item *it)
+{
+  demo_probe::noteAct(it);
+  if (demo_probe::kSuppressToasts)
+    return;
+  tact_notify("提示音已响", TACT_TOAST_CHECK);
+}
+#endif
 // 集中兜底：项自己没带 act 函数时才走到这里。真实项目在这里按 user 分派
 // （打日志、上报、执行命令），比给每一行都挂一个函数更省事。
 static void appAct(const Item *it)
@@ -844,6 +958,10 @@ static void drawIcon(int n, float x, float y, float t, bool on)
     iconGauge(p, t);
   else if (n == 7)
     iconBulb(p, t);
+#if TACT_CJK_FONT
+  else if (n == 9) // 中文测试图标：2× 的“中”，9×9 格 ×2 正好占满 18×18 图标区
+    text("中", x, y + 2.f, 2.f, 1, 1.f); // 补字上移 1px·k=2px，y+2 抵消后居中
+#endif
   else
     iconKnobs(p);
 }

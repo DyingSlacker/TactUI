@@ -123,7 +123,7 @@ tact::leaf(bright); tact::leaf(inv);   // 开关/数值行必须进叶子表，�
 | `radio(n, on)` | `K_RADIO` | 单选行（9×9 圆环 + 圆心点，圆心走同一条生长曲线）。放进 `acc()` 即成单选组：组内互斥、恒有且只有一项选中，**父行不显示计数**；按已选项不取消、不回调。**单独放**（不在组里）时没有组可互斥，语义退化成复选：再按一次可以取消，`setOn(r, false)` 也生效 |
 | `radioGroup(n, sub, labels, vals, cnt, defIdx)` | — | 带**语义值**的重载：`vals[i]` 是第 i 项的值（落盘/上报用这个，不用下标）。往组里插一项不会让旧存档指错人 |
 | `radioGroup(n, sub, labels, cnt, defIdx)` | — | 单选组快捷构造：一次建好 `cnt` 个 `radio()` + 父 `acc()`，并**自动** `leaf()` 各子项；`defIdx` 是默认选中项（越界/负数落到第一项）。`sub` 由调用方提供，子项仍须紧跟父项放进 items 数组 |
-| `action(n, fn)` | `K_ACT` | **动作行**：按 OK 直接调 `fn(it)`（`fn` 为空则落到 `TactApp.onAct`）。不换层、不弹固定文案、不参与 `resetAll`，行右侧画 `>` 表示“按下去会发生点什么”。这是应用往菜单里挂“命令”的口子，不用改动引擎 |
+| `action(n, fn)` | `K_ACT` | **动作行**：按 OK 直接调 `fn(it)`（`fn` 为空则落到 `TactApp.onAct`）。不换层、不弹固定文案、不参与 `resetAll`，行右侧画 `>` 表示“按下去会发生点什么”（接了 `TactApp.rowValue` 且返回非空时改为右对齐状态文本）。这是应用往菜单里挂“命令”的口子，不用改动引擎 |
 | `dialog(title, body, kind, ok=0, cancel=0)` | `K_DIALOG` | 确认对话框（变体见下） |
 | `leaf(it)` | — | 登记叶子（重置时按默认值复位） |
 
@@ -229,12 +229,13 @@ BACK 收起并回到父行。收起用 `.19`
    整组字都在闪雪花、半截字还叠着麻点，比硬切脏得多（参考稿的
    `text(m.n, x+14+on, y+4+on, 1, 1)` 本来就没有这一层）。
 
-**容量**（静态分配）：根图标 `ROOT_COUNT` = 9（每页 4 格，共 3 页；改这一个常量即可
-增减图标，页数与指示器行程自动跟随，末页不足 4 项整行居中）、菜单项池 56（实 52，
-`sizeof(Item)` = 168 B、池共 9408 B；实测见 `native-check/count.exe` 的
-`sizeof(Item)` 行）、
-叶子 44（实 40）、开关弹簧 32（实 30）、通用弹簧 112（实注册 98，留 14）、嵌套 4 层、
-展开组子项 5。超限**不再静默**：构造器、`addLeaf()`、`put()` 溢出时置 `MF_*`，
+**容量**（静态分配）：根图标 `ROOT_COUNT` = 10（启用补字库时含第 10 格“中文测试”；
+`TACT_CJK_FONT=0` 时为 9；每页 4 格，共 3 页，页数与指示器行程自动跟随，末页不足
+4 项整行居中）、菜单项池 80（实 71，`sizeof(Item)` = 168 B、池共 13440 B；实测见
+`native-check/count.exe` 的 `sizeof(Item)` 行）、
+叶子 64（实 55）、开关弹簧 56（实 48）、通用弹簧 128（实注册 116，留 12）、嵌套 4 层、
+展开组子项 5。关闭补字库时实际用量为根图标 9 / 项 52 / 叶子 40 / 开关弹簧 30 /
+弹簧 98。超限**不再静默**：构造器、`addLeaf()`、`put()` 溢出时置 `MF_*`，
 `tact::modelFault()` 非 0 就说明这棵菜单树已经和代码意图不一致了。
 
 故障位（`g_modelFault` 已加宽到 `uint16_t`）：`1` 项池满 /
@@ -302,8 +303,9 @@ toast，都比“什么都不发生”更误导人。空槽还挂了一个**空�
 而且只在你比 demo 多加了几行时才出现。现在两件事一起改：
 
 - 满了置 `MF_SPRINGS`（`2048`），`tact::modelFault()` 查得出来；
-- 上限 112：demo 实测注册 98 根（含应用侧 3 根演示旋钮与 `g_faultA/g_faultB`
-  两根备用），留 14 根余量给应用加行；旧上限 96 已被 demo 用满、零余量。
+- 上限 128：demo 实测注册 116 根（含应用侧 3 根演示旋钮与 `g_faultA/g_faultB`
+  两根备用），留 12 根余量给应用加行；关闭补字库时 98 根。旧上限 112 不够容纳
+  启用补字库后的菜单（116 根）。
 
 加行之后如果 `modelFault()` 报 2048，去 `tact_config.h` 加 `CAP_SPRINGS`（每根
 占 4 B 指针），别去查按键。
@@ -335,12 +337,14 @@ RAM、没有运行时初始化代码）。加字段时同步改 `tact_app.h` 末
 
 | 组 | 钩子 | 职责 |
 | --- | --- | --- |
-| 模型 | `buildModel()` | 调构造器搭菜单树、填 `g_root[0..7]`、`leaf()` 登记 |
+| 模型 | `buildModel()` | 调构造器搭菜单树、填 `g_root[0..ROOT_COUNT-1]`（开补字库 10 格 / 关 9 格）、`leaf()` 登记 |
 | | `init()` | 冷启动数据复位（每次 `tact_ui_init` 调用） |
 | 设置 | `motion()` / `brightness()` | 0..100：全局动效速度 / 送屏对比度 |
 | | `invert()` / `calm()` | 送屏反相 / 临界阻尼（关回弹） |
-| | `autoSleep()` | 空闲 40 s 自动睡眠 |
+| | `autoSleep()` | 空闲超 40 s 后每帧询问“当前允许自动睡眠吗”；应用忙（如长按 PTT）返回 `false` |
 | | `iconOn(n)` | 第 n 个图标的开关态 |
+| 动态内容 | `rowLabel(it)` | 行标题/图标名/面板与对话框标题/toast 标题的动态文案；返回 `nullptr` 回退 `Item::n`（见 §5.2） |
+| | `rowValue(it)` | `K_ACT`/`K_INFO` 列表行右侧状态文本（右对齐，替代 `>`）；返回 `nullptr` 维持 `>` |
 | 页面 | `drawHome(density)` | 主页内容 |
 | | `drawIcon(n, x, y, t, on)` | 第 n 个图标画笔，`t` 为 0..1 动效进度 |
 | 小组件 | `widgetCount()` / `drawWidget(i, density)` / `widgetAnchor(i)` / `chartWidget()` | 见 §6 |
@@ -363,6 +367,7 @@ RAM、没有运行时初始化代码）。加字段时同步改 `tact_app.h` 末
 | `init` / `dataTick` / `syncDone` / `dlgResult` / `changed` / `restored` / `groupClosed` / `onAct` | 事件直接丢掉（不报错、不排队） |
 | `motion` / `brightness` | 50（库的默认手感）/ 100（满对比度） |
 | `invert` / `calm` / `autoSleep` / `iconOn` | `false`（不反相 / 保留回弹 / 不擅自熄屏 / 图标画“灭”态） |
+| `rowLabel` / `rowValue` | 空指针：显示 `Item::n` / `K_ACT`、`K_INFO` 行右侧画 `>`（与旧版逐像素一致） |
 | `drawHome` / `drawIcon` / `drawWidget` / `loadContent` | 该内容留黑；卡片框、转场、光标、进度条照常 |
 | `widgetCount` / `widgetAnchor` | 只有 1 屏（翻不过去）/ 屏幕中心 |
 | `chartWidget` | 0（`K_CHART` 落第 0 屏） |
@@ -430,8 +435,10 @@ static void appGroupClosed(const Item *g, bool changed)
 ```
 
 `groupText()` 的分支：单选组报**选中项的名字**（这才是用户要的结果，`getIndex()` +
-`g->sub[k]->n`），复选组报“已勾/总数”。字库只有 `A-Z 0-9 - . : > / ?`，所以组名取
-`user` 且要转大写。
+`g->sub[k]->n`），复选组报“已勾/总数”。默认 5×7 字库只有 `A-Z 0-9 - . : > / ?`，
+所以 demo 的 `labelKey()` 对 ASCII 组名取 `user` 截 9 字符并转大写；启用补字库
+（`TACT_CJK_FONT=1`）后，含非 ASCII 字节的文案按 UTF-8 码点整字拷贝（不截半个
+汉字），中文组名可原样出现在提示里。
 
 **不建议**把它做成“退出才生效”（暂存值 + 离开时提交）：那会把“模型唯一真相”换回
 双份状态，而且 BACK 在这个 UI 里是“收起组”不是“取消”，语义对不上。这里只是**汇报**，
@@ -648,7 +655,48 @@ g_systemSub[8] = tact::action("BEEP", onBeep);
 也可以只传 `0`，让所有动作行落到 `TactApp.onAct` 一处集中分派（打日志、上报、
 按 `it->user` 决定做什么）。**相位与规矩与 `changed()` 相同**：在按键处理的输入
 阶段同步调用，所以这里不要改模型/光标/层级、不要 `say()`；要提示用户就
-`tact_notify()` 入队。行右侧画 `>`，和分组/提示行同一个视觉提示。
+`tact_notify()` 入队。行右侧画 `>`，和分组/提示行同一个视觉提示；若接了
+`TactApp.rowValue` 并在该行返回非空字符串，则右侧改画该状态文本（见 §5.2）。
+
+### 5.2 动态行文案与右侧状态
+
+`Item::n` / `info` 是静态文案，只在 `buildModel` 里设置一次。运行时值
+（`WIFI: <SSID>`、`RECONNECT` 行的 `BUSY`/`OK`/`FAIL`）走两个只读钩子：
+
+```cpp
+static const char *rowLabel(const tact::Item *it)
+{
+  if (it == g_netName) return netLabel();   // 例如 "WIFI: HOME"；nullptr = 用 it->n
+  return nullptr;
+}
+static const char *rowValue(const tact::Item *it)
+{
+  if (it == g_reconnect) return netBusy() ? "BUSY" : (netOk() ? "OK" : "FAIL");
+  return nullptr;                            // 只对 K_ACT / K_INFO 生效
+}
+constexpr TactApp makeApp() { TactApp a{}; a.rowLabel = rowLabel; a.rowValue = rowValue; /*...*/ return a; }
+```
+
+- `rowLabel(it)`：绘制相位、行焦点卡片测宽与触发提示时调用（每帧每可见行至多
+  一两次）；返回 `nullptr` 回退 `Item::n`，返回字符串则替换该标题（列表行含展开子项、
+  图标页底栏选中名、面板/展开卡标题、对话框标题、开关与 `K_INFO` 的 toast 标题、
+  行焦点卡片测宽）。**不影响** `info` 正文、`opts` 选项文字、对话框正文。
+  字符串由应用持有（字面量或长期有效的缓冲；轮转缓冲也安全，指针只需活到下一次
+  调用），引擎用完即弃、不复制也不改模型。
+- `rowValue(it)`：只对列表里的 `K_ACT` / `K_INFO` 行生效，其它 kind 即使返回
+  非空也被忽略（开关/数值/选项/展开组右侧已有自己的控件面）。非空时替代原来的
+  `>`，右对齐到 x+121（与数值/选项右值同一条基线）。行宽预算：标签约 ≤15 个
+  ASCII 字符时与 `BUSY`/`FAIL` 不冲突；超长标签请自行缩写（引擎不横向裁剪）。
+- 两者都可为 `nullptr`：此时与旧版逐像素一致（冻结自检基线不变）。
+- 需要动态选项列表（例如扫描到的 SSID）不在这两个钩子里：`opts` 是
+  `const char *const *` + `optc` + 当前下标 `i`，请整表替换并在面板关闭时做，
+  同步更新 `optc` 与夹好 `i`。
+
+`TactApp.autoSleep()` 是**每帧询问**的谓词：空闲超过 40 s 后每帧调用，返回
+`true` 才熄屏。应用忙时（长按 PTT 录音、OTA、播放提示音等）直接返回 `false`：
+`return iconOn(g_autoSleep) && !voiceBusy();`。注意 `idle` 只在菜单按键事件与
+`tact_ui_init()` 时清零，忙完若希望重新计时，用 `tact::idleReset()`（或
+`tact_idle_reset()`）清零；也可在 `autoSleep()` 里先调它再返回 `false`。
 
 `K_ACT` 不能放进展开组（`acc()` 的子项只接受 `K_CHECK`/`K_RADIO`，混进别的
 类型会置 `MF_ACCMIX`）。
@@ -684,13 +732,30 @@ const TactApp TACT_APP = makeApp();
 | `px(x, y, mode)` | 单像素 |
 | `rect(x, y, w, h, mode=1, density=1)` | 填充矩形；density 为淡入淡出密度 |
 | `frameRect(x, y, w, h)` | 描边矩形 |
-| `text(s, x, y, k=1, mode=1, density=1)` | 5×7 字体（42 个字形：`A-Z 0-9 - . : > / ?`），k 为整数倍缩放；空格/缺字按整格 6·k 推进但不落墨 |
-| `width(s, k=1)` | 文本像素宽 |
+| `text(s, x, y, k=1, mode=1, density=1)` | 5×7 ASCII 基础字库（42 个字形：`A-Z 0-9 - . : > / ?`；`TACT_CJK_FONT=1` 时小写 `a-z` 退到大写字形）+ 9×9 补字库（支持 UTF-8 BMP 中文/全角/半角/标点，精品點陣體9×9 共 12129 字形）。ASCII 每字符占 6·k、缺字按 6·k 推进不落墨（启用补字库时空格 3·k，关闭时 6·k）；补字按 BDF `DWIDTH` 推进（全角 10·k、净宽 9；半角 5·k、净宽 4）且整体上移 1px·k，缺字或关闭补字库时多字节字符占全角 10·k 且不落墨（表内含 U+FFFD，截断的 UTF-8 序列会画替换符） |
+| `width(s, k=1)` | 文本像素宽：按 UTF-8 码点累加推进宽再减末尾 1 格（ASCII 6·k、启用补字库时空格 3·k、补字 `adv`·k、缺字 10·k） |
 | `shadow(x, y, w, h)` / `dim()` | 卡片阴影 / 全屏压暗 |
 | `place(ax, ay, r)` | 缩放转场的内容坐标位移（写 DX/DY） |
 
 整页滑动走 `SLIDE_Y`（不被 `place()` 清零）；裁剪用 `clipL/clipR/clipTop/clipBottom`。
 内部通知用 `say(text, icon=TACT_TOAST_NONE)`；线程安全入口见 §7。
+
+**中文字库开关与排版测试菜单**：`TACT_CJK_FONT` 定义在 `tact_config.h`（默认 1），
+工程里由 `platformio.ini` 显式传入 `-DTACT_CJK_FONT=1/0`；设为 0 时 `font_cjk.h`
+整张表、二分查表与绘制分支都不参与编译，只保留 5×7 英文字库（`env:selftest`
+即如此，以维持冻结的 ASCII 基线；`firmware.bin` 670304 B → 约 401 KB，省约
+269 KB）。启用时 demo 根图标页第 10 格多出“中文测试”
+菜单（关闭时不构建、不占池）：内含开关/数值/小数/选项/时间/单选组/复选组/信息/
+对话框/动作行等 18 行，文案混排中文、ASCII 与全角标点（包括 `WiFi 无线`、`USB 模式`
+这类小写英文+中文混排，验证小写退到大写后无空档），用来目视检查列表居中、
+右对齐、展开缩进、数值面板槽位与 toast 宽度。字形表由
+`python tools/gen_font_cjk.py <BDF 路径>`（支持 `.gz`）重新生成；字形来自
+精品點陣體9×9（BoutiqueBitmap9x9 v1.92，© 2020-2022《字言字語》Cen-cyun, Liu.
+Luke Liu.；SIL OFL 1.1，保留字体名 `BoutiqueBitmap` / 精品點陣體 / 精品点阵体，
+授权全文见仓库根 `OFL.txt`）。9×9 格常量 `TACT_CJK_CELL_W/H`、`TACT_CJK_FULL_ADV`
+也在 `tact_config.h`，生成脚本会核对一致。`text()` 直接写帧缓冲（`textSpan`）、
+开头按整段高度垂直裁剪早退、`wideGlyph()` 带 128 槽 RAM 缓存，中文页稳态
+`tact_draw` 由 6.7 ms 降到约 1.5 ms（进页缩放 12.7 ms → 6.5 ms）。
 
 ## 6. 多屏纯显示小组件
 
@@ -779,6 +844,21 @@ tact_notify("SYNCED", TACT_TOAST_CHECK); // 任意任务调用；第二参数是
 | `tact_draw()` | 重画内部帧缓冲（每像素 1 字节） |
 | `tact_present(out, contrast)` | 打包成 1bpp page 布局的 `TACT_UI_FB_BYTES` 字节，并输出对比度 |
 | `tact_notify(text, icon)` | 线程安全地排队一条外部通知 toast，由 `tact_update()` 逐个显示 |
+| `tact_page()` | 当前底层页面（`TactPage`：BOOT/HOME/CHART/ICONS/LIST/PANEL/DIALOG/TIME/SLEEP）；toast/加载框等覆盖层不改变页面值，对话框/数值选项面板/时间编辑各算一页 |
+| `tact_text_width(s, k)` | 文本像素宽（与 `text()`/`width()` 同口径，ASCII 6·k、启用补字库时空格 3·k、补字按 BDF `DWIDTH`、末尾减 1 格；空串/NULL = 0；k 可为小数） |
+| `tact_idle_reset()` | 清零菜单按键空闲计时（供 `autoSleep()` 判断或应用侧活动后重新计时） |
+
+`tact.h` 另外包含 `tact_view.h`，提供同名 `tact::` 只读门面：
+`tact::textWidth(s, k=1.f)`、`tact::page()`、`tact::idleReset()`；应用侧
+（`drawHome`/`drawWidget` 等回调）做右对齐/居中、按页面暂停采样或差别刷新时
+直接调用，不需要 `#include "tact_internal.h"`：
+
+```cpp
+const char *s = "ROOM 24.6 C";
+text(s, 125 - tact::textWidth(s), 2);        // 右对齐，不再按字数估 x
+if (tact::page() != TACT_PAGE_CHART) { /* 非曲线/小组件页：暂停 VU 采样 */ }
+// 长按 PTT 进行中：tact::idleReset(); 或 autoSleep() 里 !busy
+```
 
 固定调用顺序 `update → draw → present`；内核不读墙上时钟，同一按键脚本 + 固定
 `dt` 在任何平台逐帧像素一致。平台层只需实现这个契约：

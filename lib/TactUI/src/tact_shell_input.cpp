@@ -265,7 +265,7 @@ static void confirm()
       g_widget = (w >= 0 && w < wc) ? w : 0;
     }
     else if (c->kind == K_INFO)
-      say(c->info ? c->info : c->n, c->icon);
+      say(c->info ? c->info : labelOf(c), c->icon);
     else if (c->kind == K_ACT)
       runAct(c); // 图标页也能挂动作行：把按键交出去，层级不动
     else if (c->kind == K_OFF)
@@ -281,7 +281,7 @@ static void confirm()
         return;
       since = 0;
       hop.v += 60;
-      say(msg2(c->n, nv ? " ON" : " OFF"));
+      say(msg2(labelOf(c), nv ? " ON" : " OFF"));
     }
   }
   else if (screen == SC_PANEL)
@@ -390,7 +390,7 @@ static void confirm()
     }
     if (it->kind == K_INFO)
     {
-      say(it->info ? it->info : it->n, it->icon);
+      say(it->info ? it->info : labelOf(it), it->icon);
       return;
     }
     if (it->kind == K_NUM)
@@ -405,7 +405,7 @@ static void confirm()
       const bool nv = !it->on;
       // 复选行安静切换（参考稿：chk 行不弹提示），只有单独存在的开关才报状态。
       if (!it->kidOf)
-        say(msg2(it->n, nv ? " ON" : " OFF"));
+        say(msg2(labelOf(it), nv ? " ON" : " OFF"));
       // 走写入门面：与 tact::setOn 共用同一份判重与回调。
       setOn(it, nv, true);
     }

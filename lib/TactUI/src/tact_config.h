@@ -8,6 +8,18 @@
 
 #include "tact_math.h"
 
+// 中文/多字节补充字库（font_cjk.h，精品點陣體9×9，SIL OFL 1.1）：
+// 1 = 编译进固件（默认）；0 = 整张字形表与对应查表/绘制分支都不参与编译，
+// 只保留 5×7 英文数字字库。可在 build_flags 覆盖：-DTACT_CJK_FONT=0
+#ifndef TACT_CJK_FONT
+#define TACT_CJK_FONT 1
+#endif
+// 补字格几何（必须与 tools/gen_font_cjk.py 顶部常量一致，生成前会校验）：
+// 9×9 格、全角推进 10（半角取 BDF DWIDTH）。关闭补字库时多字节缺字按 FULL_ADV 占位。
+#define TACT_CJK_CELL_W 9
+#define TACT_CJK_CELL_H 9
+#define TACT_CJK_FULL_ADV 10
+
 namespace tacti {
 
 extern const float FAST, MOVE, SLOW;
@@ -32,15 +44,22 @@ extern const float BOUNCE;
 
 // 容量上限集中声明：编译期断言保证模型构建不会越界，运行期写入再加一道保护，
 // 避免后续扩展菜单时悄悄踩坏相邻静态数据。
-// 实测（native-check/count.exe）：items 52 / leaves 40 / 开关弹簧 30 / 弹簧 98。
+// 实测（native-check/count.exe，TACT_CJK_FONT=1）：items 71 / leaves 55 /
+// 开关弹簧 48 / 弹簧 116；TACT_CJK_FONT=0 时为 52/40/30/98。
 // 每次扩菜单先跑一遍 count，再回填这里的数字，别靠心算。
 // 根图标数与每页格数：g_root 数组、栈底 lvl().count、页数、指示器行程都由此推出。
 // 页数 = (ROOT_COUNT + ROOT_COLS - 1) / ROOT_COLS；末页不足 ROOT_COLS 项时整行居中。
+// 启用中文字库时多挂一个“中文测试”根菜单（第 10 格）；关闭时保持原 9 格。
+#if TACT_CJK_FONT
+const int ROOT_COUNT = 10;
+#else
 const int ROOT_COUNT = 9;
+#endif
 const int ROOT_COLS = 4;
-const int CAP_ITEMS = 56;
-const int CAP_LEAVES = 44;
-const int CAP_SWITCH_SPRINGS = 32;
+// 当前实测 71/55/48（含中文测试组 18 项）；池子留余量给应用继续加行。
+const int CAP_ITEMS = 80;
+const int CAP_LEAVES = 64;
+const int CAP_SWITCH_SPRINGS = 56;
 // 展开组子项上限：ALERTS 用满 5 项；高度弹簧按 kidIdx 共用（同一时刻只展开一个组）。
 const int CAP_ACC_KIDS = 5;
 // 选项滚轮项数上限：只是“防止误传一个巨大数字”的护栏（滚轮是整列滚动、超出的
@@ -50,14 +69,14 @@ const int CAP_OPTS = 12;
 // 128px 屏最多放 7 位，5 位是“留够标题和边距”的实用上限）。
 // 非负数用不到的槽是空格，绘制端直接跳过 —— 槽位扩到 5 对整数行零像素影响。
 const int CAP_NUM_SLOTS = 5;
-// 实测（native-check/count.exe）：demo 共注册 98 根（含应用侧 3 根演示旋钮与
-// g_faultA/g_faultB 备用）。注册表满了 addSpring 是**静默丢弃**，那个开关的动效
-// 就永远不动（模型值照改、屏上不动）；112 给 demo 留 14 根余量给应用加行。
-const int CAP_SPRINGS = 112;
-static_assert(CAP_ITEMS >= 52, "CAP_ITEMS 不足：菜单模型会越界");
-static_assert(CAP_LEAVES >= 40, "CAP_LEAVES 不足：扁平菜单会越界");
-static_assert(CAP_SWITCH_SPRINGS >= 30, "CAP_SWITCH_SPRINGS 不足：开关弹簧会越界");
-static_assert(CAP_SPRINGS >= 98, "CAP_SPRINGS 不足：弹簧注册表会越界");
+// 实测（native-check/count.exe）：demo 共注册 116 根（含中文测试组新增的弹簧与
+// 应用侧 3 根演示旋钮；关闭中文字库时为 98）。注册表满了 addSpring 是
+// **静默丢弃**，那个开关的动效就永远不动（模型值照改、屏上不动）；128 留余量。
+const int CAP_SPRINGS = 128;
+static_assert(CAP_ITEMS >= 71, "CAP_ITEMS 不足：菜单模型会越界");
+static_assert(CAP_LEAVES >= 55, "CAP_LEAVES 不足：扁平菜单会越界");
+static_assert(CAP_SWITCH_SPRINGS >= 48, "CAP_SWITCH_SPRINGS 不足：开关弹簧会越界");
+static_assert(CAP_SPRINGS >= 116, "CAP_SPRINGS 不足：弹簧注册表会越界");
 
 // 导航层级栈固定深度：不引入堆，也不破坏自检的确定性。
 const int LEVEL_MAX = 4;

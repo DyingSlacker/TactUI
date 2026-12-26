@@ -7,6 +7,25 @@
 
 namespace tacti {
 
+// 按 UTF-8 码点边界截断拷贝到 cap 字节（含结尾 NUL）。ASCII 行为与
+// strncpy(dst, s, cap-1)+NUL 完全一致；多字节文本不会把半个汉字截进 toast。
+static void copyUtf8(char *dst, size_t cap, const char *s)
+{
+  if (!dst || cap == 0)
+    return;
+  if (!s)
+    s = "";
+  size_t n = strlen(s);
+  if (n >= cap)
+  {
+    n = cap - 1;
+    while (n > 0 && ((uint8_t)s[n] & 0xC0) == 0x80)
+      --n;
+  }
+  memcpy(dst, s, n);
+  dst[n] = 0;
+}
+
 float toastWidth(const char *s, int icon)
 {
   const float full = width(s) + 16.f + (icon ? 11.f : 0.f);
@@ -27,8 +46,7 @@ void pushToast(const char *s, int icon, bool fromFocus, bool error, const R *fro
   if (g_tqN >= (int)(sizeof(g_tq) / sizeof(g_tq[0])))
     return; // 队列满，丢弃最新一条，不影响正在显示的
   ToastMsg &m = g_tq[(g_tqH + g_tqN) & (TOAST_Q - 1)];
-  strncpy(m.text, s ? s : "", sizeof(m.text) - 1);
-  m.text[sizeof(m.text) - 1] = 0;
+  copyUtf8(m.text, sizeof(m.text), s);
   m.icon = (uint8_t)icon;
   m.fromFocus = fromFocus;
   m.error = error;
@@ -53,8 +71,7 @@ void popToast(bool cold)
   g_tqN--;
   tact_crit_exit();
 
-  strncpy(g_toastBuf, m.text, sizeof(g_toastBuf) - 1);
-  g_toastBuf[sizeof(g_toastBuf) - 1] = 0;
+  copyUtf8(g_toastBuf, sizeof(g_toastBuf), m.text);
   toastText = g_toastBuf;
   toastIcon = m.icon;
   tick.x = tick.v = 0;
@@ -193,8 +210,7 @@ int tact_notify(const char *text, int icon)
   if (icon < TACT_TOAST_NONE || icon > TACT_TOAST_PARTY)
     icon = TACT_TOAST_NONE; // 外部边界：越界编号按无图标处理
   char tmp[TOAST_TEXT_MAX];
-  strncpy(tmp, text, sizeof(tmp) - 1);
-  tmp[sizeof(tmp) - 1] = 0;
+  copyUtf8(tmp, sizeof(tmp), text);
   tact_crit_enter();
   const int room = g_tqN < (int)(sizeof(g_tq) / sizeof(g_tq[0]));
   if (room)

@@ -21,6 +21,7 @@
 #include "freertos/task.h"
 
 #include "selftest.h"
+#include "tact_internal.h" // CAP_SWITCH_SPRINGS / g_nswsprings：按当前池容量造溢出
 #include "tact_ui.h"
 
 #if TACT_SELFTEST
@@ -734,13 +735,15 @@ static void runFaultScript()
   const bool keptLast = lastLegit && lastLegit->v == lastLegitV;
   const bool keptLive = br->v == brightBefore && tact::getIndex(th) == themeOn;
 
-  // 3) 开关弹簧池溢出：再建 4 个开关（池 32、已用 30）→ 后两个落备用弹簧。
-  //    a/b 必须仍是两根不同的弹簧，否则前导/跟随的相位差没了，动画变硬切。
+  // 3) 开关弹簧池溢出：每项占 2 根，按当前 CAP_SWITCH_SPRINGS 与已用数建到溢出
+  //    （以前写死 4 个，池扩到 56 后就不溢出了）。a/b 必须仍是两根不同的弹簧，
+  //    否则前导/跟随的相位差没了，动画变硬切。
   tact::Item *sw[4];
-  for (int i = 0; i < 4; i++)
-    sw[i] = tact::sw("SW", false);
+  const int swNeed = (tacti::CAP_SWITCH_SPRINGS - tacti::g_nswsprings) / 2 + 1;
+  for (int i = 0; i < swNeed; i++)
+    sw[i & 3] = tact::sw("SW", false);
   const bool springFlag = (tact::modelFault() & 4) != 0;
-  const bool twoSprings = sw[0]->a != sw[0]->b && sw[3]->a != sw[3]->b;
+  const bool twoSprings = sw[0]->a != sw[0]->b && sw[(swNeed - 1) & 3]->a != sw[(swNeed - 1) & 3]->b;
 
   // 4) 回调提示文案：单选子项带“组名:语义值 序号/总数”，普通项只有“key:值”。
   //    只格式化不上屏，所以不产生任何像素；toast 本身在自检固件里是关掉的。

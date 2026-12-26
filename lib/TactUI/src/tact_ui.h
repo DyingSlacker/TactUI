@@ -134,3 +134,43 @@ void tact_draw();
  * @param[out] contrast 对比度输出；可为 NULL。
  */
 void tact_present(uint8_t *out1024, int *contrast);
+
+/** @brief 当前页面（只读，供应用做采样暂停/差异刷新等判断）。 */
+enum TactPage
+{
+  TACT_PAGE_BOOT = 0, /**< 启动转场 */
+  TACT_PAGE_HOME,     /**< 主页 / 小组件页 */
+  TACT_PAGE_CHART,    /**< 曲线页（K_CHART） */
+  TACT_PAGE_ICONS,    /**< 根图标菜单 */
+  TACT_PAGE_LIST,     /**< 列表层（含嵌套列表） */
+  TACT_PAGE_PANEL,    /**< 数值/选项/时间面板 */
+  TACT_PAGE_DIALOG,   /**< 对话框 */
+  TACT_PAGE_TIME,     /**< 时间编辑页 */
+  TACT_PAGE_SLEEP     /**< 熄灭 */
+};
+
+/**
+ * @brief 当前底层页面。toast/加载框等覆盖层不会改变它（仍返回被覆盖的页面）；
+ * 对话框（TACT_PAGE_DIALOG）、数值/选项面板（TACT_PAGE_PANEL）、时间编辑
+ * （TACT_PAGE_TIME）各有自己的页面。
+ * 在 update/draw 与按键回调里读到的值一致；屏幕滑动转场期间按键已切到目标页。
+ */
+TactPage tact_page();
+
+/**
+ * @brief 文本像素宽度（与引擎 text()/width() 同口径，含 5×7 英文与补字库）。
+ *
+ * 返回各字符推进之和减末尾 1 格（空串/NULL = 0）；ASCII 6·k，补字取 BDF
+ * DWIDTH（全角 10·k、半角 5·k），缺字/关闭补字库时多字节字符按 10·k 占位。
+ * @param s UTF-8 字符串，可为 NULL。
+ * @param k 缩放倍数（默认 1；支持小数如 1.5f/2.f）。
+ */
+float tact_text_width(const char *s, float k);
+
+/**
+ * @brief 清零菜单按键空闲计时（idle）。
+ *
+ * 应用在非菜单按键的活动（PTT、外部事件）结束或进行时调用，给自动睡眠重新
+ * 计时；也可在 autoSleep() 钩子里调用后返回 false。
+ */
+void tact_idle_reset();

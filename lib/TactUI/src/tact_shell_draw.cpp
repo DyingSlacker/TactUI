@@ -159,7 +159,7 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
       // 比被裁掉半截更难读。五根高度弹簧同步（见 updateFeedback），每行露出的
       // 高度一致，所以整块的揭示边是一条直边，不会一行剩一种半截高度。
       place(30, yy + 8, yy / 16.f);
-      text(m->n, x + 14 + on, yy + 4 + on, 1, 1);
+      text(labelOf(m), x + 14 + on, yy + 4 + on, 1, 1);
       place(110, yy + 8, yy / 16.f);
       if (m->kind == K_RADIO)
         drawRadio(m, x + 112, yy + 3, 1.f);
@@ -176,8 +176,10 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
     const bool groupRow = m == g_accOpen || (m->kind == K_ACC && accProg(m) > .02f);
     const float f = (active ? 1.f - clamp01(e) : 1.f) *
                     (groupRow ? 1.f : lerpf(1.f, .4f, dimS.x));
+    const char *label = labelOf(m);
+    const char *status = rowValueOf(m);
     place(30, y + 8, y / 16.f);
-    text(m->n, x + 6 + on, y + 4 + on, 1, 1, f);
+    text(label, x + 6 + on, y + 4 + on, 1, 1, f);
     place(110, y + 8, y / 16.f);
     // OPTS/TIME/NUM 的右侧值都是同一套右对齐绘制，先选字符串再画一次。
     // 每种 kind 仍只调用一次 clockText/intStr，字符串缓冲轮转顺序不变。
@@ -188,8 +190,11 @@ static void drawListLevel(const Level &L, int mode, float e, bool active)
       rv = clockText(m->time);
     else if (m->kind == K_NUM)
       rv = numStr(m->v, m->dec);
+    else if (status)
+      rv = status;
     // 动作行也画 ">"：它和分组/提示行一样“按下去会发生点什么”，视觉上给同一提示。
-    if (m->kind == K_GROUP || m->kind == K_INFO || m->kind == K_ACT)
+    // 应用给了右侧状态文本（rowValue）时由状态文本替代 ">"。
+    if (m->kind == K_GROUP || ((m->kind == K_INFO || m->kind == K_ACT) && !status))
       text(">", x + 116, y + 4, 1, 1, f);
     if (m->kind == K_ACC)
     {
@@ -271,7 +276,7 @@ static void drawIcons()
   {
     clipTop = 49;
     clipBottom = 62;
-    text(selItem->n, foot + 3, 52 + rise);
+    text(labelOf(selItem), foot + 3, 52 + rise);
     // 右下角只显示操作提示：可进入的子页面显示 >，开关显示当前状态，
     // 其余（信息/关机/曲线等）不显示，去掉原来那行冗余状态文字。
     if (selItem->sub || selItem->kind == K_CHART)
@@ -399,7 +404,10 @@ static void dlgBody(int x, int y)
   case TACT_DLG_WARN:  drawIconSegs(ICON_WARN, 19, x + 6, y + 4, dlgTick.x); break;
   case TACT_DLG_ERROR: drawIconSegs(ICON_CROSS, 10, x + 7, y + 5, dlgTick.x); break;
   }
-  text(it->n, x + (116 - width(it->n)) / 2.f, y + 5);
+  {
+    const char *dlgTitle = labelOf(it);
+    text(dlgTitle, x + (116 - width(dlgTitle)) / 2.f, y + 5);
+  }
   rect(x, y + 14, 116, 1);
   if (it->info && it->info[0])
     text(it->info, x + (116 - width(it->info)) / 2.f, y + 20);
@@ -714,7 +722,7 @@ static void drawExpandCard(Item *it, float x, float y, float w, float h, int sin
   const float row = rowY(lvl(), lvl().sel) - lvl().cam.x - (it->kidOf ? accScroll.x * 16.f : 0.f);
   // intStr 用的是轮转缓冲：必须仍在画标题之前取，字符串内容才和原来一致。
   const char *value = it->kind == K_NUM ? numStr(it->v, it->dec) : "";
-  text(it->n, it->kidOf ? 14.f : lerpf(6, 8, ex), lerpf(row + 4, 7, ex), 1, 2);
+  text(labelOf(it), it->kidOf ? 14.f : lerpf(6, 8, ex), lerpf(row + 4, 7, ex), 1, 2);
   if (e > .5f)
     rect(card.lo.x + 1, card.tp.x + 15, (w - 2) * clampf((e - .5f) * 2.f), 1);
   if (it->kind == K_OPTS)
@@ -769,7 +777,13 @@ static void drawExpandCard(Item *it, float x, float y, float w, float h, int sin
         text(">", 116.f, row + 4.f, 1, 2);
     }
     else
-      text(">", 116.f, row + 4.f, 1, 2);
+    {
+      const char *st = rowValueOf(it);
+      if (st)
+        text(st, 121.f - width(st), row + 4.f, 1, 2);
+      else
+        text(">", 116.f, row + 4.f, 1, 2);
+    }
     DX = sdx;
     DY = sdy;
   }
@@ -812,7 +826,7 @@ static void drawFocus(const R *fixed)
     // 长按充能：焦点框内部从下往上被填白。
     rect(x, y, w, h, 0);
     frameRect(x, y, w, h);
-    text(it->n, 6 + sink, lvl().sel * 16.f - lvl().cam.t + 4 + sink);
+    text(labelOf(it), 6 + sink, lvl().sel * 16.f - lvl().cam.t + 4 + sink);
     rect(x + 1, y + 1, (w - 2) * charge, h - 2, 2);
   }
   else if (e < .002f)

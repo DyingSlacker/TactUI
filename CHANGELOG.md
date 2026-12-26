@@ -8,6 +8,131 @@ git 历史（`git log`）与 `.workbuddy/memory/YYYY-MM-DD.md`。
 
 ## 未发布（1.1.0 之后的修复批次）
 
+### 修复：中文补字上移 1px、空格收紧到 3px、图标居中与中文测试页复选组
+
+- **中文补字整体上移 1px（随缩放 `k`）**：9×9 字形底边与 5×7 ASCII 平齐时视觉偏低
+  1px。`text()` 的补字分支行坐标改用 `cjkY0 = accY0 - step`（1× 上移 1px、2× 上移
+  2px…），垂直提前返回的范围同步按上移后的行范围取；ASCII 路径与
+  `TACT_CJK_FONT=0` 保持不变。
+- **半角空格收紧到 3px（`TACT_CJK_FONT=1`）**：`text()` 中 `' '` 推进 3·k、`width()`
+  计 3，替代原 6·k；缺字仍 6·k，关闭补字库时仍 6·k（冻结基线不受影响）。
+  `"WiFi 无线"` 宽 49 → 46。
+- **demo 第 10 格“中”居中**：前一轮曾给引擎新增 `iconSlotXNow(n)`（槽位 + 翻页
+  相机 `menu.x` + 滑入偏移 `pageRows[1]`）并让 `anchorIcons`/`drawIcons`/缩放起点
+  统一跟它走，图片里“中”与白块错位其实只是 demo 画笔把 2×“中”画在 `x+3, y+3`
+  （偏右下 3px）；引擎改动反而把选中卡片的弹簧目标变成“跟着滑动的页面走”，
+  翻页时光标卡片不再是原来独立飞向目标槽位的轨迹，动画手感变了。现已**还原引擎
+  三处回静态 `iconSlotX(pick)` 并删除 `iconSlotXNow`**；`drawIcon` 改为
+  `text("中", x, y + 2.f, 2.f, 1, 1.f)`（+2 抵消补字 2× 上移 2px，9×9×2 正好占满
+  18×18 图标区）。
+- **中文测试页“消息提醒”子项构造顺序**：`buildCjkDemo()` 原先先
+  `newAcc("消息提醒", cnAlertSub, 5)` 再循环填 `cnAlertSub[i] = newCheck(...)`；
+  `newAcc` 只给建组当时看到的 `sub[]` 写 `kidOf/kidIdx`，后填的 5 个复选行没有
+  `kidOf`，被列表当成顶层行一直平铺显示（不缩进、收起不隐藏、父行展开后光标
+  无处可落、行内 OK 也无法按组统计）。改为先建 5 个子项再 `newAcc`（与
+  `buildModel()` 的 ALERTS 同序）；收起只显示 10 个顶层行，展开缩进、2/5→3/5
+  计数、BACK 收起后 toast 正常。
+- **验证**：PC `cjk_on/cjk_off`（上移 30/55 点、2× 偏移、空格 3px 断言）、
+  `view.exe`、`hooks_min/none` 全 PASS；关闭补字库 800 帧哈希 `HASH_IDENTICAL`；
+  `count.exe` 71/55/48/116；`selftest` 554 行与改动前冻结基线逐字节一致
+  （`tools/selftest_capture_latest.txt` 未变）；`firmware.bin` 670304 B、`selftest`
+  416448 B；实机 COM4 导出帧确认“中”居中、翻页卡片恢复原动画、消息提醒复选组
+  收起/展开/切换正常、主题配色单选组正常。
+
+### 新增：动态行文案/右侧状态钩子与公开只读视图 API
+
+- **`TactApp` 追加两个只读内容钩子**（`tact_app.h` 末尾，字段数断言 24→26）：
+  - `rowLabel(it)`：绘制相位、行焦点卡片测宽与触发提示时调用（每帧每可见行
+    至多一两次）；返回 `nullptr` 回退 `Item::n`，
+    非空则替换该标题——覆盖列表行（含展开子项）、图标页底栏选中名、面板/展开卡
+    标题、对话框标题、开关与 `K_INFO` 的 toast 标题、行焦点卡片测宽（统一走
+    `labelOf()`）；不影响 `info` 正文、`opts` 选项、对话框正文。字符串由应用持有，
+    引擎不复制、不保留。
+  - `rowValue(it)`：只对 `K_ACT` / `K_INFO` 列表行生效（`rowValueOf()` 按 kind
+    过滤），非空时右对齐画在 x+121（与 NUM/OPTS 右值同一基线）并替代 `>`，
+    普通列表与展开卡/焦点卡路径一致；`nullptr` 维持旧样。
+  两者缺省为空指针时与旧版逐像素一致，冻结自检基线不变。
+- **公开只读视图 API**（`tact_ui.h` + 新头 `tact_view.h`，由 `tact.h` 引入）：
+  - `tact_text_width(s, k)` / `tact::textWidth(s, k=1.f)`：与 `text()`/`width()`
+    同口径（UTF-8 解码、ASCII 6·k、9×9 补字 `DWIDTH`、末尾减 1 格、空串/NULL=0），
+    供应用回调做右对齐/居中，不必 include `tact_internal.h`。
+  - `tact_page()` / `tact::page()`：稳定枚举 `TactPage`（BOOT/HOME/CHART/ICONS/
+    LIST/PANEL/DIALOG/TIME/SLEEP，映射内部 `Screen`），供按页面暂停采样/按需刷新。
+  - `tact_idle_reset()` / `tact::idleReset()`：清零菜单按键空闲计时。
+- **`autoSleep()` 语义写清**：它本来就是“空闲超 40 s 后每帧询问允许睡眠吗”的
+  谓词，应用忙（长按 PTT 等）返回 `false` 即可，无需新增 `busy()` 钩子；`idle`
+  只在菜单按键/初始化时清零，应用活动结束需要重新计时用 `idleReset()`。
+  `tact_app.h` 注释、USAGE §5/§8 同步说明。
+- **验证**：PC 新增 `native-check/entry_view.cpp`（`build_view.bat` → `view.exe`，
+  26 项全 PASS）：textWidth 空/ASCII/中文/缩放与内部一致、page 随 BOOT→HOME→
+  ICONS→LIST、rowLabel 回退与逐像素替换、rowValue 仅 ACT/INFO 且替代 `>` 逐像素
+  匹配、其它 kind 忽略、idleReset；原 `cjk_on/cjk_off` 全 PASS、`hooks_min/none`
+  全 PASS；关闭补字库 800 帧哈希与改前 `HASH_IDENTICAL`；`count.exe` 71/55/48/116。
+  固件 `esp32c3` 670272 B（+272 B）、`selftest` 416448 B（+272 B）。实机 COM4：
+  `selftest` 采集 554 行与 `tools/selftest_capture_latest.txt` 逐字节一致；烧回
+  正式固件后串口 `[TactUI] SSD1306 @0x3C I2C=1000000 Hz` / `[TactUI] ready`。
+
+### 新增：可选中文补字库（`TACT_CJK_FONT`）
+
+- **补字库** `lib/TactUI/src/font_cjk.h`：字形来自精品點陣體9×9（BoutiqueBitmap9x9
+  v1.92，© 2020-2022《字言字語》Cen-cyun, Liu. Luke Liu.，SIL OFL 1.1 保留字体名
+  `BoutiqueBitmap` / 精品點陣體 / 精品点阵体，`OFL.txt`；源字体含 M+ BITMAP FONTS
+  与 ベストテン），按 9 列 × 9 行屏幕格收入 12129 个非 ASCII BMP 字形（CJK 统一
+  10481 / 扩展A 57 / 全角半角 152 / 标点 41），跳过 371 个装不进 9×9 格的字形
+  （降部 y≤-3、超宽/零宽等）。每行 1 个 `uint16_t`（9 列需 9 位），表项 22 字节，
+  按码点升序二分查找（带 128 槽 RAM 缓存）。ASCII 仍走原 `font5x7.h`，逐字符推进
+  与像素不变。源 BDF（`.gz`）与生成脚本 `tools/gen_font_cjk.py` 同步更新。
+- **`tact_canvas.cpp`**：`text()` / `width()` 改为 UTF-8 逐码点解码；补字按 BDF
+  `DWIDTH` 推进（全角 10·k、半角 5·k；9×9 表内含 U+FFFD 39 点，截断序列会画替换符），
+  非法字节按单字节处理，不越界。`width()` 同口径累计后再减末尾 1 格；缺字/关闭补字库
+  时多字节字符按全角 10·k 占位（`TACT_CJK_CELL_W/H`、`TACT_CJK_FULL_ADV` 在
+  `tact_config.h`，生成脚本会校验一致）。
+- **中英混排修复**：`TACT_CJK_FONT=1` 时 ASCII 小写 `a-z` 在 5×7 字库查不到字形就
+  退到大写 `A-Z` 同形绘制（如 `WiFi 无线` 原先显示成 `W F  无线`，两个 `i` 留空档）；
+  推进仍是 6·k，`width()` 不变。`TACT_CJK_FONT=0` 时仍保持旧行为“小写缺字不落墨”。
+- **进中文测试页掉帧修复（实测 `tact_draw`）**：根因是每个字形亮点都调一次
+  `rect()`，而 `rect()` 每次要做 4 次软浮点取整（`JR`，单次实测 5.7µs）；9×9 汉字
+  每字 30+ 个亮点，一屏 14 个字稳态 draw 6.7ms，进页缩放时 10 行全画 12.7ms/帧
+  （超出 70fps 的 14.3ms 预算 → 掉帧）。修复：
+  1) `text()` 改用 `TextCtx` + `textSpan()` 直接写帧缓冲：一次取裁剪/位移/密度
+     （Bayer 掩码也只算一次），亮点坐标直接整数比较写入，不再逐点走 `rect()`；
+  2) `text()` 开头按整段文字高度做垂直裁剪早退，屏外行不解码、不查表；
+  3) `wideGlyph()` 加 128 槽直接映射 RAM 缓存（命中也缓存未找到的码点），
+     消除每帧几十个汉字在 flash 表上的 14 次依赖式随机读。
+  实机探针（ESP32-C3 160MHz，含 update/draw 分开计时）：中文组稳态 draw
+  6.7ms → 1.5ms，进页缩放 12.7ms → 6.5ms，列表下移 6.8ms → 1.5ms；ASCII 组
+  稳态 4.7ms → 1.1ms（与改前逐像素一致，800 帧哈希 `HASH_IDENTICAL`）。
+- **`tact_card.cpp`**：toast/通知文案截断改为按 UTF-8 码点边界（`copyUtf8`），
+  不再截半个汉字；纯 ASCII 行为与旧 `strncpy` 一致。
+- **编译开关**：`tact_config.h` 新增 `TACT_CJK_FONT`（默认 1）。`platformio.ini`
+  的 `esp32c3` 显式 `-DTACT_CJK_FONT=1`，`selftest` 追加 `-DTACT_CJK_FONT=0` 保持
+  ASCII 冻结基线。设为 0 时整张字形表与查表/绘制分支都不编译（实测 `firmware.bin`
+  670272 B → 约 401 KB，差约 269 KB）；非 ASCII 仍占一个全角 10·k 格但不落墨。
+- **demo 中文排版测试菜单**：`src/demo_app.cpp` 在 `TACT_CJK_FONT=1` 时于根图标第
+  10 格新增“中文测试”组（10 行 / 展开后 18 项）：WiFi 开关、屏幕亮度、温度偏移
+  fnum、USB 模式 opts、定时关机 time、主题配色单选组、消息提醒复选组、版本信息
+  K_INFO、确认重启对话框、提示音动作行，覆盖中文/ASCII/全角标点混排；`labelKey()`
+  对含非 ASCII 的文案按 UTF-8 整字拷贝，`changeText/groupText` 可显示中文组名。
+  `ROOT_COUNT` 随开关取 10 / 9（3 页，末页 2 项居中）。关闭时该组不构建、根图标
+  仍为原 9 个。
+- **容量**：`CAP_ITEMS` 56→80、`CAP_LEAVES` 44→64、`CAP_SWITCH_SPRINGS` 32→56、
+  `CAP_SPRINGS` 112→128，`static_assert` 下限同步为实测的 71/55/48/116（关闭补字库
+  时实测 52/40/30/98）。`native-check/count.exe` 复测通过。
+- **验证**：PC 侧 `native-check/build_cjk.bat`（`cjk_on.exe` / `cjk_off.exe`）覆盖
+  9×9 点阵、宽度（全角 10→净宽 9、半角 5→4）、全角逗号、2× 放大、混排、4 字节缺字、
+  截断 UTF-8（启用时画 2 个 U+FFFD 共 78 点）、小写回退（`a` 与 `A` 逐像素一致、
+  `WiFi 无线` 与 `WIFI 无线` 逐像素一致且宽 49）、裁剪早退与关闭分支，全部 PASS；
+  关闭补字库时 800 帧 ASCII 哈希与修改前逐帧一致；`esp32c3`（670272 B）与
+  `selftest`（416448 B）两个 env 编译通过，`count.exe` 71/55/48/116。
+  自检冻结基线（`selftest` env 关闭补字库）该阶段不变。
+- **实机验证（COM4，ESP32-C3）**：`env:selftest` 烧录后 554 行与
+  `tools/selftest_capture_latest.txt` 逐字节一致（`ALL:51C6B742`、`TAIL:AC781D53` 等
+  全部哈希与逻辑项一致；容量扩容曾让写死“池 32”的 `FAULT` 段回归，已改为按
+  `CAP_SWITCH_SPRINGS - g_nswsprings` 动态造开关，现 `FAULT:OK(...,fault=69)`）。
+  探针固件在板端测得 9×9 字库 + 掉帧修复前后的 `draw` 耗时见“进中文测试页掉帧修复”；
+  最终烧回正式 `esp32c3`（670272 B），串口启动到
+  `[TactUI] SSD1306 @0x3C I2C=1000000 Hz` / `ready`。
+
 ### Bug 修复
 
 - **字库/空格推进**：`text()` 对缺字（含空格）原来只推进 1·k，导致 `KEY TONE`、`25.1 C`
