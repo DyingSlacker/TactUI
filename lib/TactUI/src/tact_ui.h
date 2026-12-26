@@ -171,7 +171,28 @@ float tact_text_width(const char *s, float k);
  * @brief 清零菜单按键空闲计时（idle）。
  *
  * 应用在非菜单按键的活动（PTT、外部事件）结束或进行时调用，给自动睡眠重新
- * 计时；也可在 autoSleep() 钩子里调用后返回 false。变暗/熄屏的空闲阈值见
- * tact_config.h 的 TACT_DIM_SEC / TACT_SLEEP_SEC（默认 20s / 40s，可 -D 覆盖）。
+ * 计时；也可在 autoSleep() 钩子里调用后返回 false。变暗/熄屏的空闲阈值初值见
+ * tact_config.h 的 TACT_DIM_SEC / TACT_SLEEP_SEC（默认 20s / 40s，可 -D 覆盖），
+ * 运行期用 tact_set_sleep_timing() 调整。
  */
 void tact_idle_reset();
+
+/**
+ * @brief 运行期设置屏幕节能阈值与变暗亮度倍率（下一帧生效）。
+ *
+ * 空闲计时 idle 超过 dimAfterSec 秒后 tact_present() 写入的对比度乘
+ * lum（屏幕变暗，只看 idle，不看 autoSleep）；超过 sleepAfterSec 秒后每帧
+ * 询问 TactApp.autoSleep()，返回 true 才进 TACT_PAGE_SLEEP（熄屏）。
+ * 与 tact_ui_init() 无关：init 不会重置这三项（属于配置而非动画状态）。
+ * @param dimAfterSec   变暗阈值（秒）；<= 0 关闭自动变暗
+ * @param sleepAfterSec 熄屏阈值（秒）；<= 0 关闭自动熄屏
+ * @param lum           变暗时的亮度倍率，夹到 [0, 1]（0 = 变暗即全黑）
+ */
+void tact_set_sleep_timing(float dimAfterSec, float sleepAfterSec, float lum);
+
+/** @brief 当前生效的变暗阈值（秒，0 = 关闭）。 */
+float tact_dim_sec();
+/** @brief 当前生效的熄屏阈值（秒，0 = 关闭）。 */
+float tact_sleep_sec();
+/** @brief 当前生效的变暗亮度倍率（0..1）。 */
+float tact_dim_lum();

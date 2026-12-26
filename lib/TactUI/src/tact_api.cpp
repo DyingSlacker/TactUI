@@ -222,7 +222,7 @@ void tact_present(uint8_t *out, int *contrast)
   if (contrast)
   {
     const int bright = clampi(TACT_APP.brightness ? TACT_APP.brightness() : 100, 0, 100);
-    const float lum = (.45f + .55f * bright / 100.f) * (idle > TACT_DIM_SEC ? TACT_DIM_LUM : 1.f);
+    const float lum = (.45f + .55f * bright / 100.f) * (dimSec > 0.f && idle > dimSec ? dimLum : 1.f);
     *contrast = clampi(JR(255.f * lum), 0, 255);
   }
 }
@@ -248,6 +248,17 @@ void tact_idle_reset()
 {
   idle = 0.f;
 }
+
+void tact_set_sleep_timing(float dimAfterSec, float sleepAfterSec, float lum)
+{
+  dimSec = dimAfterSec > 0.f ? dimAfterSec : 0.f;     // <=0：关闭变暗
+  sleepSec = sleepAfterSec > 0.f ? sleepAfterSec : 0.f; // <=0：关闭自动熄屏
+  dimLum = lum < 0.f ? 0.f : (lum > 1.f ? 1.f : lum); // 夹到 [0,1]
+}
+
+float tact_dim_sec() { return dimSec; }
+float tact_sleep_sec() { return sleepSec; }
+float tact_dim_lum() { return dimLum; }
 
 #if TACT_SELFTEST
 // 导航栈自检（只在自检固件里编译，且在冻结脚本跑完之后调用）：

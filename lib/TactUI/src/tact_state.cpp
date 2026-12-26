@@ -98,6 +98,8 @@ bool nestFlying = false;
 Screen screen = SC_BOOT;
 
 float clockT = 0.f, idle = 0.f, charge = 0.f;
+// 屏幕节能阈值（运行期可变，初值取编译期默认；<=0 表示关闭该行为）。
+float dimSec = TACT_DIM_SEC, sleepSec = TACT_SLEEP_SEC, dimLum = TACT_DIM_LUM;
 bool holding = false;
 char g_toastBuf[TOAST_TEXT_MAX] = {0};
 bool g_toastMorph = false;

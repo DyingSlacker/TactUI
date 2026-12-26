@@ -46,7 +46,9 @@ extern const float BOUNCE;
 //   TACT_DIM_SEC  → tact_present() 写入的对比度压到 TACT_DIM_LUM 倍（屏幕变暗，
 //                   只看 idle，不看 autoSleep）
 //   TACT_SLEEP_SEC→ 每帧询问 TACT_APP.autoSleep()，返回 true 才进 SC_SLEEP（熄屏）
-// 可在 build_flags 覆盖：-DTACT_DIM_SEC=15.0f -DTACT_SLEEP_SEC=60.0f
+// 下面只是编译期默认值；运行期可随时用 tact_set_sleep_timing() / tact::setSleepTiming()
+// 调整（<=0 关闭对应行为，tact_ui_init() 不会重置）。也可在 build_flags 改默认：
+// -DTACT_DIM_SEC=15.0f -DTACT_SLEEP_SEC=60.0f
 #ifndef TACT_DIM_SEC
 #define TACT_DIM_SEC 20.0f
 #endif

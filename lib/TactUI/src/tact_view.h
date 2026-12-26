@@ -1,7 +1,7 @@
 #pragma once
 
 //
-// 只读视图门面（公共 API）：文本测宽、当前页面、空闲计时复位。
+// 公共 API 门面：文本测宽、当前页面、空闲计时复位、屏幕节能阈值（只读 + 运行期设置）。
 // 只依赖 tact_ui.h 的 C 级接口，不引入内核内部头（tact_internal.h）。
 // 函数体见 tact_canvas.cpp / tact_api.cpp；只是几个内联包装，固件开销可忽略。
 //
@@ -19,5 +19,17 @@ inline TactPage page() { return tact_page(); }
 
 // 清零空闲计时：应用侧活动（如长按 PTT）期间调用，避免被自动睡眠误判。
 inline void idleReset() { tact_idle_reset(); }
+
+// 屏幕节能阈值（运行期可调，下一帧生效）：
+//   dimSec  空闲超过多少秒变暗（<=0 关闭）；lum 变暗亮度倍率 0..1；
+//   sleepSec 空闲超过多少秒询问 autoSleep() 熄屏（<=0 关闭）。
+//   tact::setSleepTiming(15.f, 60.f, 0.35f);   恢复成宏默认用 TACT_DIM_SEC 等。
+inline void setSleepTiming(float dimAfterSec, float sleepAfterSec, float lum)
+{
+  tact_set_sleep_timing(dimAfterSec, sleepAfterSec, lum);
+}
+inline float dimSec() { return tact_dim_sec(); }
+inline float sleepSec() { return tact_sleep_sec(); }
+inline float dimLum() { return tact_dim_lum(); }
 
 } // namespace tact

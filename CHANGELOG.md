@@ -13,17 +13,23 @@ git 历史（`git log`）。
 的 UTF-8 排版/绘制路径（含掉帧修复），并新增动态行文案/右侧状态钩子与公开只读视图
 API；全部是新增能力：不接新钩子、不启用补字库时与 1.1.0 逐像素一致。
 
-### 新增：屏幕节能时间可配（`TACT_DIM_SEC` / `TACT_SLEEP_SEC` / `TACT_DIM_LUM`）
+### 新增：屏幕节能阈值（`tact_config.h` 只作默认值，运行期可调）
 
-- 原先散落在两处的硬编码阈值收进 `tact_config.h`：
-  - `TACT_DIM_SEC`（默认 `20.0f` 秒）：空闲 `idle` 超过后 `tact_present()` 写入的对比度
-    乘 `TACT_DIM_LUM`（默认 `0.35f`），屏幕变暗。只看 `idle`，不看 `autoSleep()`。
-  - `TACT_SLEEP_SEC`（默认 `40.0f` 秒）：空闲超过后每帧询问 `TactApp.autoSleep()`，
-    返回 `true` 才进 `SC_SLEEP` 完全熄屏（未接钩子则永不自动熄屏）。
-  - 三者均可在 build_flags 用 `-D` 覆盖；默认值与原硬编码 `20.f` / `0.35f` / `40.f`
-    行为完全一致，像素与自检基线不变。
-- 文档同步：`USAGE.md` §5 新增“屏幕节能：变暗与自动熄屏”小节，更新 `autoSleep()`
-  的阈值措辞；`tact_app.h`、`tact_ui.h` 注释改为引用宏名。
+- `tact_config.h` 新增 3 个编译期默认值（均 `#ifndef`，可用 build_flags `-D` 覆盖）：
+  `TACT_DIM_SEC`（`20.0f` 秒，变暗阈值）、`TACT_SLEEP_SEC`（`40.0f` 秒，熄屏阈值）、
+  `TACT_DIM_LUM`（`0.35f`，变暗亮度倍率）。
+- 内核实际用的是运行期变量 `dimSec/sleepSec/dimLum`（初值取上述宏，`tact_state.cpp`，
+  +12 B RAM），`tact_present()` 的对比度压暗与 `autoSleep()` 自动熄屏判断改读变量；
+  `tact_ui_init()` 不重置（属配置而非动画状态），掉电后回到编译期默认。
+- 新公开 API（`tact_ui.h` / `tact_view.h`）：
+  - `tact_set_sleep_timing(dimSec, sleepSec, lum)` / `tact::setSleepTiming(...)`：
+    运行期修改，下一帧生效；`dimSec<=0` 关闭自动变暗，`sleepSec<=0` 关闭自动熄屏，
+    `lum` 夹到 `[0,1]`。
+  - `tact_dim_sec()` / `tact_sleep_sec()` / `tact_dim_lum()`（`tact::dimSec/sleepSec/dimLum`）
+    读回当前值，供设置页回显/存档；持久化由应用自己写 NVS。
+- 默认值与原硬编码 `20.f` / `0.35f` / `40.f` 行为完全一致，像素与自检基线不变。
+- 文档同步：`USAGE.md` §5“屏幕节能”小节改为编译默认 + 运行期可调并补 API 表；
+  `tact_app.h`、`tact_ui.h`、`tact_config.h` 注释同步。
 
 ### 修复：中文补字上移 1px、空格收紧到 3px、图标居中与中文测试页复选组
 

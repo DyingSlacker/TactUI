@@ -61,11 +61,11 @@ static void updateInput(float dt)
   }
   if (screen == SC_BOOT && clockT > .55f)
     screen = SC_HOME;
-  // 空闲阈值 TACT_SLEEP_SEC（tact_config.h，默认 40s）；变暗阈值 TACT_DIM_SEC 在
-  // tact_present() 里判，不看本钩子。
+  // 空闲阈值 sleepSec（运行期可调，初值 TACT_SLEEP_SEC 默认 40s）；变暗阈值 dimSec 在
+  // tact_present() 里判，不看本钩子。<=0 表示关闭自动熄屏。
   // 缺省（没接 autoSleep）：不自动熄屏。判空放最后，短路的次序与从前一样，
   // 钩子的调用频率也不变（只在“真的该睡”的那一帧问一次）。
-  if (screen != SC_SLEEP && screen != SC_BOOT && idle > TACT_SLEEP_SEC && TACT_APP.autoSleep &&
+  if (screen != SC_SLEEP && screen != SC_BOOT && sleepSec > 0.f && idle > sleepSec && TACT_APP.autoSleep &&
       TACT_APP.autoSleep())
     sleepNow(); // AUTO SLEEP
   if (holding)

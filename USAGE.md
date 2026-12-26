@@ -341,7 +341,7 @@ RAM、没有运行时初始化代码）。加字段时同步改 `tact_app.h` 末
 | | `init()` | 冷启动数据复位（每次 `tact_ui_init` 调用） |
 | 设置 | `motion()` / `brightness()` | 0..100：全局动效速度 / 送屏对比度 |
 | | `invert()` / `calm()` | 送屏反相 / 临界阻尼（关回弹） |
-| | `autoSleep()` | 空闲超 `TACT_SLEEP_SEC`（默认 40 s）后每帧询问“当前允许自动睡眠吗”；应用忙（如长按 PTT）返回 `false` |
+| | `autoSleep()` | 空闲超 `sleepSec`（初值 `TACT_SLEEP_SEC` 默认 40 s，运行期可调）后每帧询问“当前允许自动睡眠吗”；应用忙（如长按 PTT）返回 `false` |
 | | `iconOn(n)` | 第 n 个图标的开关态 |
 | 动态内容 | `rowLabel(it)` | 行标题/图标名/面板与对话框标题/toast 标题的动态文案；返回 `nullptr` 回退 `Item::n`（见 §5.2） |
 | | `rowValue(it)` | `K_ACT`/`K_INFO` 列表行右侧状态文本（右对齐，替代 `>`）；返回 `nullptr` 维持 `>` |
@@ -692,30 +692,41 @@ constexpr TactApp makeApp() { TactApp a{}; a.rowLabel = rowLabel; a.rowValue = r
   `const char *const *` + `optc` + 当前下标 `i`，请整表替换并在面板关闭时做，
   同步更新 `optc` 与夹好 `i`。
 
-`TactApp.autoSleep()` 是**每帧询问**的谓词：空闲超过 `TACT_SLEEP_SEC`（默认 40 s）
-后每帧调用，返回 `true` 才熄屏。应用忙时（长按 PTT 录音、OTA、播放提示音等）直接
+`TactApp.autoSleep()` 是**每帧询问**的谓词：空闲超过 `sleepSec`（初值 40 s，运行期可由
+`tact::setSleepTiming()` 调整）后每帧调用，返回 `true` 才熄屏。应用忙时（长按 PTT 录音、OTA、播放提示音等）直接
 返回 `false`：`return iconOn(g_autoSleep) && !voiceBusy();`。注意 `idle` 只在菜单
 按键事件与 `tact_ui_init()` 时清零，忙完若希望重新计时，用 `tact::idleReset()`（或
 `tact_idle_reset()`）清零；也可在 `autoSleep()` 里先调它再返回 `false`。
 
-### 屏幕节能：变暗与自动熄屏（`TACT_DIM_SEC` / `TACT_SLEEP_SEC` / `TACT_DIM_LUM`）
+### 屏幕节能：变暗与自动熄屏（编译期默认 + 运行期可调）
 
 空闲计时 `idle` 每帧累加 `dt`，任意菜单按键按下（未屏蔽时）、`tact_ui_init()`、
-`tact_idle_reset()` 清零。两个阈值都定义在 `tact_config.h`，可用 build_flags 覆盖：
+`tact_idle_reset()` 清零。变暗/熄屏阈值与变暗倍率在 `tact_config.h` 给编译期默认值，
+运行期用 `tact::setSleepTiming()` 随时修改（设置页改完立即生效，下一帧起按新值判断）：
 
-| 宏 | 默认 | 行为 |
+| 宏（默认） | 运行期读/写 | 行为 |
 | --- | --- | --- |
-| `TACT_DIM_SEC` | `20.0f`（秒） | `idle` 超过后 `tact_present()` 写入的对比度乘 `TACT_DIM_LUM`（屏幕变暗）。只看 `idle`，**不看** `autoSleep()` |
-| `TACT_DIM_LUM` | `0.35f` | 变暗时的亮度倍率（相对当前 `brightness()` 算出的对比度） |
-| `TACT_SLEEP_SEC` | `40.0f`（秒） | `idle` 超过后每帧询问 `autoSleep()`，返回 `true` 才进 `SC_SLEEP`（完全熄屏）；没接 `autoSleep()` 永不自动熄屏 |
+| `TACT_DIM_SEC`（`20.0f` 秒） | `tact::dimSec()` / `setSleepTiming` 第 1 参 | `idle` 超过后 `tact_present()` 写入的对比度乘变暗倍率（屏幕变暗）。只看 `idle`，**不看** `autoSleep()`；`<=0` 关闭自动变暗 |
+| `TACT_SLEEP_SEC`（`40.0f` 秒） | `tact::sleepSec()` / 第 2 参 | `idle` 超过后每帧询问 `autoSleep()`，返回 `true` 才进 `SC_SLEEP`（完全熄屏）；没接 `autoSleep()` 或 `<=0` 永不自动熄屏 |
+| `TACT_DIM_LUM`（`0.35f`） | `tact::dimLum()` / 第 3 参 | 变暗时的亮度倍率（相对当前 `brightness()` 算出的对比度），夹到 `[0,1]` |
+
+```cpp
+// 运行期调整（例如设置页的“自动熄屏”选项）：15 s 变暗、60 s 熄屏，倍率 0.25
+tact::setSleepTiming(15.f, 60.f, 0.25f);
+float off = tact::sleepSec();                       // 读回当前值用于回显/存档
+tact::setSleepTiming(TACT_DIM_SEC, TACT_SLEEP_SEC, TACT_DIM_LUM); // 恢复编译期默认（0 关闭）
+```
 
 ```ini
-; platformio.ini 的 build_flags 里覆盖（示例：15 s 变暗、60 s 熄屏）
+; 只想改开机默认值：platformio.ini 的 build_flags 里覆盖
 -DTACT_DIM_SEC=15.0f -DTACT_SLEEP_SEC=60.0f -DTACT_DIM_LUM=0.25f
 ```
 
-默认值与改动前硬编码（`20.f` / `0.35f` / `40.f`）逐像素一致。熄屏后任意键唤醒；
-首页长按 BACK 0.7 s 手动睡眠、`K_OFF` 行 `sleepNow()` 不受这两个阈值影响。
+- 三项属于配置不是动画状态：`tact_ui_init()` 不会重置，掉电后回到编译期默认；
+  要记住用户设置由应用自己写 NVS/Preferences，在 `setup()` 里读回后调用 setter。
+- 从非 UI 任务改也可以（简单 float 赋值），建议在按键回调/设置变更回调里调。
+- 默认值与改动前硬编码（`20.f` / `0.35f` / `40.f`）逐像素一致。熄屏后任意键唤醒；
+  首页长按 BACK 0.7 s 手动睡眠、`K_OFF` 行 `sleepNow()` 不受这两个阈值影响。
 
 `K_ACT` 不能放进展开组（`acc()` 的子项只接受 `K_CHECK`/`K_RADIO`，混进别的
 类型会置 `MF_ACCMIX`）。
@@ -866,9 +877,12 @@ tact_notify("SYNCED", TACT_TOAST_CHECK); // 任意任务调用；第二参数是
 | `tact_page()` | 当前底层页面（`TactPage`：BOOT/HOME/CHART/ICONS/LIST/PANEL/DIALOG/TIME/SLEEP）；toast/加载框等覆盖层不改变页面值，对话框/数值选项面板/时间编辑各算一页 |
 | `tact_text_width(s, k)` | 文本像素宽（与 `text()`/`width()` 同口径，ASCII 6·k、启用补字库时空格 3·k、补字按 BDF `DWIDTH`、末尾减 1 格；空串/NULL = 0；k 可为小数） |
 | `tact_idle_reset()` | 清零菜单按键空闲计时（供 `autoSleep()` 判断或应用侧活动后重新计时） |
+| `tact_set_sleep_timing(dimSec, sleepSec, lum)` | 运行期设置变暗/熄屏阈值（秒）与变暗倍率（0..1）；`<=0` 关闭对应行为，下一帧生效，`tact_ui_init()` 不重置 |
+| `tact_dim_sec()` / `tact_sleep_sec()` / `tact_dim_lum()` | 读回当前生效的变暗阈值、熄屏阈值与变暗倍率 |
 
-`tact.h` 另外包含 `tact_view.h`，提供同名 `tact::` 只读门面：
-`tact::textWidth(s, k=1.f)`、`tact::page()`、`tact::idleReset()`；应用侧
+`tact.h` 另外包含 `tact_view.h`，提供同名 `tact::` 门面：
+`tact::textWidth(s, k=1.f)`、`tact::page()`、`tact::idleReset()`、`tact::setSleepTiming()`
+与 `tact::dimSec()` / `tact::sleepSec()` / `tact::dimLum()`；应用侧
 （`drawHome`/`drawWidget` 等回调）做右对齐/居中、按页面暂停采样或差别刷新时
 直接调用，不需要 `#include "tact_internal.h"`：
 
@@ -877,6 +891,7 @@ const char *s = "ROOM 24.6 C";
 text(s, 125 - tact::textWidth(s), 2);        // 右对齐，不再按字数估 x
 if (tact::page() != TACT_PAGE_CHART) { /* 非曲线/小组件页：暂停 VU 采样 */ }
 // 长按 PTT 进行中：tact::idleReset(); 或 autoSleep() 里 !busy
+// 设置页改了自动熄屏时间：tact::setSleepTiming(15.f, 60.f, 0.35f);
 ```
 
 固定调用顺序 `update → draw → present`；内核不读墙上时钟，同一按键脚本 + 固定

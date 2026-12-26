@@ -340,6 +340,7 @@ extern bool nestFlying;
 
 extern Screen screen;
 extern float clockT, idle, charge;
+extern float dimSec, sleepSec, dimLum; // 运行期可调（tact_set_sleep_timing）
 extern bool holding;
 extern char g_toastBuf[TOAST_TEXT_MAX]; // say() 独占缓冲，避免被 msg2() 轮转槽覆盖
 extern bool g_toastMorph;   // toast 是否正在从原光标变形展开

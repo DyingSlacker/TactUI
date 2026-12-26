@@ -29,7 +29,7 @@
 .
 ├─ lib/TactUI/              内核：不 include 任何 Arduino 头
 │  ├─ src/tact_ui.h         对外 API（tact_ui_init/update/draw/present、tact:: 构造器）
-│  ├─ src/tact_view.h       只读视图门面（tact::textWidth/page/idleReset）
+│  ├─ src/tact_view.h       公共门面（tact::textWidth/page/idleReset、setSleepTiming 等）
 │  ├─ src/tact_app.h        内容接缝 TactApp（函数指针表）
 │  ├─ src/tact_model.h      菜单模型 Item + 构造器（sw/check/num/fnum/opts/group/acc/radio…）
 │  ├─ src/tact_config.h     容量常量 CAP_*（编译期 static_assert 卡住）
@@ -165,7 +165,7 @@ git diff --stat tools/selftest_capture_latest.txt    # 空 = 与基线逐字节�
 | 按 OK 执行我的函数 | `tact::action("NAME", fn)` 挂一行（`K_ACT`）；不想逐行挂函数就只填 `TactApp.onAct` 一处集中分派 |
 | 行标题随状态变（`WIFI: <SSID>`） | 填 `TactApp.rowLabel(it)`：返回动态字符串，`nullptr` 回退 `Item::n`；不复制、不改模型 |
 | 动作/信息行右侧显示 `BUSY/OK/FAIL` | 填 `TactApp.rowValue(it)`：只对 `K_ACT`/`K_INFO` 行生效，右对齐替代 `>` |
-| 右对齐/居中别按字数硬编码 x | `tact::textWidth(s, k)`（与 `text()` 同口径，含 9×9 中文补字库）；`tact::page()` 读当前页面；`autoSleep()` 返回 `false` 拦截应用忙、完事 `tact::idleReset()` |
+| 右对齐/居中别按字数硬编码 x | `tact::textWidth(s, k)`（与 `text()` 同口径，含 9×9 中文补字库）；`tact::page()` 读当前页面；`autoSleep()` 返回 `false` 拦截应用忙、完事 `tact::idleReset()`；变暗/熄屏阈值编译默认见 `TACT_DIM_SEC/SLEEP_SEC`，运行期用 `tact::setSleepTiming()` 改、`dimSec()/sleepSec()` 读 |
 | 0..30 的音量、0..999 的阈值 | `tact::num("X", v, min, max, step)` —— 步进、进度条归一、夹取全按这一份域走 |
 | 带小数的值（24.6℃、-0.05 偏移） | `tact::fnum("X", 246, 200, 300, 10, 1)` —— 同一个 kind，值按 10^dec 放大：屏上 24.6，`value()` 返回 246。样式/面板/存档全复用整数那套 |
 | 5 项以上的选项滚轮 | `tact::opts("NAME", list)`，项数由数组长度推出来（要动态长度再用 `opts(n, list, cnt)`） |

@@ -29,7 +29,7 @@ struct TactApp
   int (*brightness)();  // 0..100，送屏对比度
   bool (*invert)();     // 送屏反相
   bool (*calm)();       // 临界阻尼（关闭回弹）
-  bool (*autoSleep)();  // 空闲超 TACT_SLEEP_SEC（默认 40s）后每帧询问：当前允许自动睡眠吗（应用忙返回 false）
+  bool (*autoSleep)();  // 空闲超 sleepSec（初值 TACT_SLEEP_SEC，默认 40s，运行期可调）后每帧询问：当前允许自动睡眠吗（应用忙返回 false）
   bool (*iconOn)(int n); // 第 n 个图标的开关状态
 
   // 页面与图标绘制（引擎负责布局/转场，这里只画内容）。
@@ -152,7 +152,7 @@ extern const TactApp TACT_APP;
 //   motion      50（库的默认手感，与 demo 的 MOTION 出厂值一致）
 //   brightness  100（满对比度）     invert  false（不反相）
 //   calm        false（保留回弹）   autoSleep  false（不自动睡眠，别擅自熄屏；
-//               接了的话是“允许睡吗”谓词：空闲 >TACT_SLEEP_SEC（默认 40s）后每帧调用，
+//               接了的话是“允许睡吗”谓词：空闲 >sleepSec（初值 TACT_SLEEP_SEC，默认 40s）后每帧调用，
 //               应用忙时返回 false）
 //   iconOn      false（图标画“灭”态）
 //   drawHome / drawIcon / drawWidget   该内容留黑，卡片框/转场/光标照常
