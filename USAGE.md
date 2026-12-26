@@ -746,7 +746,7 @@ const TactApp TACT_APP = makeApp();
 即如此，以维持冻结的 ASCII 基线；`firmware.bin` 670304 B → 约 401 KB，省约
 269 KB）。启用时 demo 根图标页第 10 格多出“中文测试”
 菜单（关闭时不构建、不占池）：内含开关/数值/小数/选项/时间/单选组/复选组/信息/
-对话框/动作行等 18 行，文案混排中文、ASCII 与全角标点（包括 `WiFi 无线`、`USB 模式`
+对话框/动作行等共 18 项（10 个顶层行），文案混排中文、ASCII 与全角标点（包括 `WiFi 无线`、`USB 模式`
 这类小写英文+中文混排，验证小写退到大写后无空档），用来目视检查列表居中、
 右对齐、展开缩进、数值面板槽位与 toast 宽度。字形表由
 `python tools/gen_font_cjk.py <BDF 路径>`（支持 `.gz`）重新生成；字形来自
@@ -755,7 +755,7 @@ Luke Liu.；SIL OFL 1.1，保留字体名 `BoutiqueBitmap` / 精品點陣體 / �
 授权全文见仓库根 `OFL.txt`）。9×9 格常量 `TACT_CJK_CELL_W/H`、`TACT_CJK_FULL_ADV`
 也在 `tact_config.h`，生成脚本会核对一致。`text()` 直接写帧缓冲（`textSpan`）、
 开头按整段高度垂直裁剪早退、`wideGlyph()` 带 128 槽 RAM 缓存，中文页稳态
-`tact_draw` 由 6.7 ms 降到约 1.5 ms（进页缩放 12.7 ms → 6.5 ms）。
+`tact_draw` 由 6.7 ms 降到约 1.5 ms（进页缩放 12.7 ms → 7.25 ms）。
 
 ## 6. 多屏纯显示小组件
 

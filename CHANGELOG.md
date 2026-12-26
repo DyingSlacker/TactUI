@@ -1,7 +1,7 @@
 # CHANGELOG
 
 本文件记录**当前版本相对上一个已发布版本**的变更。更早的逐条开发记录见
-git 历史（`git log`）与 `.workbuddy/memory/YYYY-MM-DD.md`。
+git 历史（`git log`）。
 
 基线判定规则：纯重构要求 `ALL` + 全部 `SEG` + `TAIL` 逐项一致；功能/视觉改动
 须同步更新 `tools/selftest_capture_latest.txt` 并说明原因。基线值不接受“只更新 ALL”。
@@ -78,7 +78,8 @@ git 历史（`git log`）与 `.workbuddy/memory/YYYY-MM-DD.md`。
   v1.92，© 2020-2022《字言字語》Cen-cyun, Liu. Luke Liu.，SIL OFL 1.1 保留字体名
   `BoutiqueBitmap` / 精品點陣體 / 精品点阵体，`OFL.txt`；源字体含 M+ BITMAP FONTS
   与 ベストテン），按 9 列 × 9 行屏幕格收入 12129 个非 ASCII BMP 字形（CJK 统一
-  10481 / 扩展A 57 / 全角半角 152 / 标点 41），跳过 371 个装不进 9×9 格的字形
+  10481 / 扩展A 57 / 全角半角 152 / 标点 41 / 假名 168 / 符号 377 / 希腊与西里尔 97 /
+  谚文 4 / 拉丁扩展等 752），跳过 371 个装不进 9×9 格的字形
   （降部 y≤-3、超宽/零宽等）。每行 1 个 `uint16_t`（9 列需 9 位），表项 22 字节，
   按码点升序二分查找（带 128 槽 RAM 缓存）。ASCII 仍走原 `font5x7.h`，逐字符推进
   与像素不变。源 BDF（`.gz`）与生成脚本 `tools/gen_font_cjk.py` 同步更新。
@@ -92,22 +93,23 @@ git 历史（`git log`）与 `.workbuddy/memory/YYYY-MM-DD.md`。
   推进仍是 6·k，`width()` 不变。`TACT_CJK_FONT=0` 时仍保持旧行为“小写缺字不落墨”。
 - **进中文测试页掉帧修复（实测 `tact_draw`）**：根因是每个字形亮点都调一次
   `rect()`，而 `rect()` 每次要做 4 次软浮点取整（`JR`，单次实测 5.7µs）；9×9 汉字
-  每字 30+ 个亮点，一屏 14 个字稳态 draw 6.7ms，进页缩放时 10 行全画 12.7ms/帧
-  （超出 70fps 的 14.3ms 预算 → 掉帧）。修复：
+  每字 30+ 个亮点，一屏 14 个字稳态 draw 6.7ms，进页缩放时 10 行全画 12–18ms/帧
+  （探针均值 12.7ms，超出 70fps 的 14.3ms 预算 → 掉帧）。修复：
   1) `text()` 改用 `TextCtx` + `textSpan()` 直接写帧缓冲：一次取裁剪/位移/密度
      （Bayer 掩码也只算一次），亮点坐标直接整数比较写入，不再逐点走 `rect()`；
   2) `text()` 开头按整段文字高度做垂直裁剪早退，屏外行不解码、不查表；
   3) `wideGlyph()` 加 128 槽直接映射 RAM 缓存（命中也缓存未找到的码点），
      消除每帧几十个汉字在 flash 表上的 14 次依赖式随机读。
   实机探针（ESP32-C3 160MHz，含 update/draw 分开计时）：中文组稳态 draw
-  6.7ms → 1.5ms，进页缩放 12.7ms → 6.5ms，列表下移 6.8ms → 1.5ms；ASCII 组
-  稳态 4.7ms → 1.1ms（与改前逐像素一致，800 帧哈希 `HASH_IDENTICAL`）。
+  6.7ms → 约 1.5ms（1246–1469µs），进页缩放 12.7ms（峰值 12–18ms）→ 7.25ms（峰值），
+  列表下移 6.8ms → 1.5ms；ASCII 组稳态 4.7ms → 1.1ms（与改前逐像素一致，800 帧
+  哈希 `HASH_IDENTICAL`）。
 - **`tact_card.cpp`**：toast/通知文案截断改为按 UTF-8 码点边界（`copyUtf8`），
   不再截半个汉字；纯 ASCII 行为与旧 `strncpy` 一致。
 - **编译开关**：`tact_config.h` 新增 `TACT_CJK_FONT`（默认 1）。`platformio.ini`
   的 `esp32c3` 显式 `-DTACT_CJK_FONT=1`，`selftest` 追加 `-DTACT_CJK_FONT=0` 保持
   ASCII 冻结基线。设为 0 时整张字形表与查表/绘制分支都不编译（实测 `firmware.bin`
-  670272 B → 约 401 KB，差约 269 KB）；非 ASCII 仍占一个全角 10·k 格但不落墨。
+  670000 B → 约 401 KB，差约 269 KB）；非 ASCII 仍占一个全角 10·k 格但不落墨。
 - **demo 中文排版测试菜单**：`src/demo_app.cpp` 在 `TACT_CJK_FONT=1` 时于根图标第
   10 格新增“中文测试”组（10 行 / 展开后 18 项）：WiFi 开关、屏幕亮度、温度偏移
   fnum、USB 模式 opts、定时关机 time、主题配色单选组、消息提醒复选组、版本信息
@@ -121,16 +123,17 @@ git 历史（`git log`）与 `.workbuddy/memory/YYYY-MM-DD.md`。
 - **验证**：PC 侧 `native-check/build_cjk.bat`（`cjk_on.exe` / `cjk_off.exe`）覆盖
   9×9 点阵、宽度（全角 10→净宽 9、半角 5→4）、全角逗号、2× 放大、混排、4 字节缺字、
   截断 UTF-8（启用时画 2 个 U+FFFD 共 78 点）、小写回退（`a` 与 `A` 逐像素一致、
-  `WiFi 无线` 与 `WIFI 无线` 逐像素一致且宽 49）、裁剪早退与关闭分支，全部 PASS；
-  关闭补字库时 800 帧 ASCII 哈希与修改前逐帧一致；`esp32c3`（670272 B）与
-  `selftest`（416448 B）两个 env 编译通过，`count.exe` 71/55/48/116。
+  `WiFi 无线` 与 `WIFI 无线` 逐像素一致且宽 49（后随空格收紧改为 46，见文首条目）、
+  裁剪早退与关闭分支，全部 PASS；
+  关闭补字库时 800 帧 ASCII 哈希与修改前逐帧一致；`esp32c3`（670000 B）与
+  `selftest`（416176 B）两个 env 编译通过，`count.exe` 71/55/48/116。
   自检冻结基线（`selftest` env 关闭补字库）该阶段不变。
 - **实机验证（COM4，ESP32-C3）**：`env:selftest` 烧录后 554 行与
   `tools/selftest_capture_latest.txt` 逐字节一致（`ALL:51C6B742`、`TAIL:AC781D53` 等
   全部哈希与逻辑项一致；容量扩容曾让写死“池 32”的 `FAULT` 段回归，已改为按
   `CAP_SWITCH_SPRINGS - g_nswsprings` 动态造开关，现 `FAULT:OK(...,fault=69)`）。
   探针固件在板端测得 9×9 字库 + 掉帧修复前后的 `draw` 耗时见“进中文测试页掉帧修复”；
-  最终烧回正式 `esp32c3`（670272 B），串口启动到
+  最终烧回正式 `esp32c3`（670000 B），串口启动到
   `[TactUI] SSD1306 @0x3C I2C=1000000 Hz` / `ready`。
 
 ### Bug 修复

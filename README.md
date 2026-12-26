@@ -222,14 +222,14 @@ python tools/capture_selftest.py -p COM4             # 采集后与基线比对
 | --- | --- |
 | `tools/capture_selftest.py` | 串口抓取自检输出：复位后最多等 120 s，收到 `ACT:`（最后一段）即停。`-p/--port` 指定串口（缺省取 `TACT_PORT`，再缺省 `COM4`），`-o/--out` 指定输出（缺省写脚本同目录的 `selftest_capture_latest.txt`） |
 | `tools/selftest_capture_latest.txt` | 当前基线：主脚本 + 九个功能脚本（NEST/SWITCH/WIDGET/TOAST/DIALOG/ACC/RADIO/SET+FAULT/TOASTW/GROUP/ACT）的全部 `SEG/ALL/TAIL` 与证据行。回归时直接与此文件比对 |
-| `tools/gen_font_cjk.py` | 从 [BoutiqueBitmap9x9](https://github.com/scott0107000/BoutiqueBitmap9x9)（精品點陣體9×9 v1.92）的 BDF（支持 `.gz`）重新生成 `lib/TactUI/src/font_cjk.h`：只收完整落入 9×9 屏幕格的非 ASCII BMP 字形（12129 个：CJK 统一 10481 / 扩展A 57 / 标点 41 / 全半角 152），跳过 371 个（降部/超宽/零宽等），按码点升序存放供二分查找；脚本会校验 `tact_config.h` 的 `TACT_CJK_CELL_W/H`、`TACT_CJK_FULL_ADV` 与自身常量一致。用法 `python tools/gen_font_cjk.py <bdf> [-o font_cjk.h]` |
+| `tools/gen_font_cjk.py` | 从 [BoutiqueBitmap9x9](https://github.com/scott0107000/BoutiqueBitmap9x9)（精品點陣體9×9 v1.92）的 BDF（支持 `.gz`）重新生成 `lib/TactUI/src/font_cjk.h`：只收完整落入 9×9 屏幕格的非 ASCII BMP 字形（12129 个：CJK 统一 10481 / 扩展A 57 / 标点 41 / 全半角 152 / 假名 168 / 符号 377 / 希腊与西里尔 97 / 谚文 4 / 拉丁扩展等 752），跳过 371 个（降部/超宽/零宽等），按码点升序存放供二分查找；脚本会校验 `tact_config.h` 的 `TACT_CJK_CELL_W/H`、`TACT_CJK_FULL_ADV` 与自身常量一致。用法 `python tools/gen_font_cjk.py <bdf> [-o font_cjk.h]` |
 
 规则写在 [CHANGELOG.md](CHANGELOG.md) 开头：纯重构要求 `ALL` + 全部 `SEG` + `TAIL` 逐项一致；功能/视觉改动必须记录“哪几段变了、为什么”并更新基线。基线值不接受“只更新 ALL”。
 
 ## 边界与限制
 
 - **屏幕固定 128×64 单色**：绘制原语、裁剪、页面布局都按这个尺寸写死；换分辨率要改 `tact_canvas.cpp` 的边界与各页面布局。
-- **字库**：ASCII 仍是 5×7 点阵的 42 个字符（`font5x7.h`：`A-Z 0-9 - . : > / ?`），缺字按 6·k 推进不落墨；启用补字库时空格收紧到 3·k（缺字仍 6·k，关闭时保持 6·k），小写 `a-z` 借大写字形绘制（混排标签如 `WiFi 无线` 不再留空档），关闭时维持旧行为；非 ASCII 由补字库 `font_cjk.h` 提供（精品點陣體9×9，9×9 格、12129 个 BMP 字形：CJK 统一 10481 / 扩展A 57 / 标点 41 / 全半角 152），`text()`/`width()` 按 UTF-8 解码、字形推进取 BDF `DWIDTH`（全角 10、半角 5，净宽 9/4），补字整体上移 1px·k（9×9 与 5×7 底对齐时视觉偏低），缺字或关闭补字库时按全角 10·k 占位不落墨（表内含 U+FFFD，截断的 UTF-8 序列会画替换符）。编译开关 `TACT_CJK_FONT`（默认 1；`-DTACT_CJK_FONT=0` 时整张字形表与查表/绘制分支都不编译，`firmware.bin` 670304 B → 约 401 KB，省约 269 KB；非 ASCII 只占位不落墨）。仅覆盖 BMP，emoji 等 4 字节码点按缺字处理。绘制直写帧缓冲、整段垂直裁剪早退，查表带 128 槽 RAM 缓存（详 CHANGELOG 掉帧修复）；字表较大，放不下时优先考虑 `TACT_CJK_FONT=0`，暂未拆到独立分区。
+- **字库**：ASCII 仍是 5×7 点阵的 42 个字符（`font5x7.h`：`A-Z 0-9 - . : > / ?`），缺字按 6·k 推进不落墨；启用补字库时空格收紧到 3·k（缺字仍 6·k，关闭时保持 6·k），小写 `a-z` 借大写字形绘制（混排标签如 `WiFi 无线` 不再留空档），关闭时维持旧行为；非 ASCII 由补字库 `font_cjk.h` 提供（精品點陣體9×9，9×9 格、12129 个 BMP 字形：CJK 统一 10481 / 扩展A 57 / 标点 41 / 全半角 152 / 假名 168 / 符号 377 / 希腊与西里尔 97 / 谚文 4 / 拉丁扩展等 752），`text()`/`width()` 按 UTF-8 解码、字形推进取 BDF `DWIDTH`（全角 10、半角 5，净宽 9/4），补字整体上移 1px·k（9×9 与 5×7 底对齐时视觉偏低），缺字或关闭补字库时按全角 10·k 占位不落墨（表内含 U+FFFD，截断的 UTF-8 序列会画替换符）。编译开关 `TACT_CJK_FONT`（默认 1；`-DTACT_CJK_FONT=0` 时整张字形表与查表/绘制分支都不编译，`firmware.bin` 670304 B → 约 401 KB，省约 269 KB；非 ASCII 只占位不落墨）。仅覆盖 BMP，emoji 等 4 字节码点按缺字处理。绘制直写帧缓冲、整段垂直裁剪早退，查表带 128 槽 RAM 缓存（详 CHANGELOG 掉帧修复）；字表较大，放不下时优先考虑 `TACT_CJK_FONT=0`，暂未拆到独立分区。
 - **数值面板最多 5 个槽位**（`CAP_NUM_SLOTS`）：`fnum` 的显示串必须放得进（`dec=2` 时上限 `99.99`），放不进会在构造期退回整数模式并置故障位。
 - **静态池有上限**：`CAP_ITEMS=80` / `CAP_LEAVES=64` / `CAP_SWITCH_SPRINGS=56` / `CAP_SPRINGS=128` / `CAP_OPTS=12`（启用补字库时为 demo 留出的余量；关闭时实际用量回到 52/40/30/98）。池满不崩，但会置 `tact::modelFault()` 的对应位（例如 `MF_SPRINGS=2048`），**看到故障位就去加容量，别去查按键**。
 - **无抗锯齿**：1bpp，灰阶靠 Bayer 抖动（`density`）；形状边缘只能靠多倍字号和取整策略处理。
